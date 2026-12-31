@@ -26,7 +26,7 @@ Playing needs no account. Signing in keeps your games, and adds the strength col
 
 ## How it decides
 
-- **Right moves:** Stockfish 19 (lite, single-threaded) runs in the browser at depth 16, up to 1.5 seconds a search. Moves within 0.1 of a pawn of the best count as level. Generous marking also accepts moves within 0.3. The thresholds are at the top of `src/game.ts`.
+- **Right moves:** Stockfish 19 (lite, single-threaded) runs in the browser at depth 16, up to 1.5 seconds a search. That is too rough to separate good moves, so the top three are then compared on their own for up to 2.5 seconds, mostly while you think. A move outside those three is compared with the best one the same way, unless it's clearly worse. Moves within 0.15 of a pawn of the best count as level. Generous marking also accepts moves within 0.3. The thresholds are at the top of `src/game.ts`.
 - **Practising an opening:** until the chosen opening is reached, the right moves are the ones that lead to it, in any known move order, and the opponent plays along. After that Stockfish takes over.
 - **Opponent, best moves:** an even pick from Stockfish's top N, leaving out any more than 1.5 pawns worse than the best.
 - **Opponent, commonest moves:** a pick from the N commonest replies, weighted by how often each is played. Positions too rare for the data use Stockfish instead.

@@ -1,6 +1,6 @@
 import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
-import { MATE, parseInfo, type Analyse } from "./engine";
+import { Finished, MATE, parseInfo, type Analyse } from "./engine";
 import { labelFor, whiteShare } from "./EvaluationBar";
 import { ENDED, Game, repliesIn } from "./game";
 import { families, openings, routeTo, variationsOf } from "./openings";
@@ -12,9 +12,10 @@ const uci = (fen: string, san: string) => new Chess(fen).move(san).lan;
 /** An engine that rates every move 0 except the ones given, by SAN. */
 const engine =
   (scores: Record<string, number> = {}): Analyse =>
-  async (fen, count) =>
+  async (fen, count, only) =>
     new Chess(fen)
       .moves({ verbose: true })
+      .filter((m) => !only || only.includes(m.lan))
       .map((m) => ({ uci: m.lan, score: scores[m.san] ?? 0 }))
       .sort((a, b) => b.score - a.score)
       .slice(0, count);
@@ -26,11 +27,8 @@ function setup(settings: Partial<Settings>, analyse = engine(), commonMoves: Com
 }
 
 describe("lives", () => {
-  // f3 isn't in the engine's top list, so it is scored by searching the reply.
-  const punishF3: Analyse = async (fen, count) => {
-    if (fen.includes("/5P2/PPPPP1PP/")) return [{ uci: "e7e5", score: 200 }];
-    return engine({ e4: 30, d4: 25, Nf3: 20 })(fen, count);
-  };
+  // f3 isn't in the engine's top list, so it has to be compared with the best move.
+  const punishF3 = engine({ e4: 30, d4: 25, Nf3: 20, f3: -200 });
 
   it("takes a wrong move back and lets you try again", async () => {
     const { game, play } = setup({}, punishF3);
@@ -152,7 +150,7 @@ describe("opponent", () => {
 
 it("offers a retry when the engine fails", async () => {
   let broken = true;
-  const flaky: Analyse = (fen, count) => (broken ? Promise.reject(new Error("offline")) : engine()(fen, count));
+  const flaky: Analyse = (...args) => (broken ? Promise.reject(new Error("offline")) : engine()(...args));
   const { game, play } = setup({}, flaky);
   await game.start();
   await play("e4");
@@ -165,8 +163,8 @@ it("offers a retry when the engine fails", async () => {
 
 it("retries only the opponent's reply when that is what failed", async () => {
   let broken = true;
-  const flaky: Analyse = (fen, count) =>
-    broken && fen.includes(" b ") ? Promise.reject(new Error("offline")) : engine()(fen, count);
+  const flaky: Analyse = (...args) =>
+    broken && args[0].includes(" b ") ? Promise.reject(new Error("offline")) : engine()(...args);
   const { game, play } = setup({ bestCount: 10 }, flaky);
   await game.start();
   await play("a3");
@@ -179,11 +177,35 @@ it("retries only the opponent's reply when that is what failed", async () => {
 
 it("reads engine output", () => {
   expect(parseInfo("info depth 16 seldepth 21 multipv 2 score cp -35 nodes 9 nps 7 time 1 pv b1c3 b8c6")).toEqual({
+    depth: 16,
     rank: 2,
     line: { uci: "b1c3", score: -35 },
   });
   expect(parseInfo("info depth 9 multipv 1 score mate -2 nodes 1 pv a1a2")?.line.score).toBe(-99998);
   expect(parseInfo("info depth 9 multipv 1 score cp 5 lowerbound nodes 1 pv a1a2")).toBeNull();
+});
+
+it("ignores a depth Stockfish didn't finish", () => {
+  const finished = new Finished(3);
+  const add = (depth: number, rank: number, uci: string, score: number) => finished.add({ depth, rank, line: { uci, score } });
+  add(13, 1, "f1b5", 25);
+  add(13, 2, "d2d4", 24);
+  add(13, 3, "f1c4", 20);
+  // Time runs out after the first move at depth 14, and the rest are repeats, one place down.
+  add(14, 1, "d2d4", 27);
+  add(13, 2, "d2d4", 24);
+  add(13, 3, "f1c4", 20);
+  expect(finished.lines.map((l) => l.uci)).toEqual(["f1b5", "d2d4", "f1c4"]);
+});
+
+it("doesn't take a life when a closer look says the move is as good", async () => {
+  const quick = { d4: 40, Nf3: 12 };
+  const closer = { d4: 27, Nf3: 28 };
+  const analyse: Analyse = (fen, count, only) => engine(only ? closer : quick)(fen, count, only);
+  const { game, play } = setup({ generous: false }, analyse);
+  await game.start();
+  await play("Nf3");
+  expect(game.state).toMatchObject({ lives: 3, score: 1 });
 });
 
 describe("evaluation bar", () => {

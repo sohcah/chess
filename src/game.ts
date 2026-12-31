@@ -50,9 +50,13 @@ interface Deps {
 /** The opponent never picks a "best" move that is this much worse than the top one. */
 const BLUNDER = 150;
 /** Centipawns. Scores this near each other swap places between searches, so they count as level. */
-const LEVEL = 10;
+const LEVEL = 15;
 /** Centipawns behind the best move that is still "really close". */
 const CLOSE = 30;
+/** How many of the likeliest best moves get a closer look. */
+const CONTENDERS = 3;
+/** Centipawns. Further behind than this in a quick look, there is no doubt. */
+const CLEAR = 100;
 
 export const ENDED = "Game ended";
 
@@ -137,7 +141,7 @@ export class Game {
 
     await this.guard(async () => {
       this.update({ phase: "checking", fen: after, lastMove: move.lan });
-      const verdict = await this.judge(before, after, move);
+      const verdict = await this.judge(before, move);
       if (this.disposed) return;
       if (verdict.right) {
         // A move that had to be shown doesn't score.
@@ -158,7 +162,7 @@ export class Game {
   };
   private pendingAnswer: string | null = null;
 
-  private async judge(before: string, after: string, move: Move) {
+  private async judge(before: string, move: Move) {
     const onCourse = this.route?.moves.get(epdOf(before));
     if (this.route && onCourse && !this.state.target?.complete) {
       const answer = this.commonest(before, [...onCourse]);
@@ -177,11 +181,9 @@ export class Game {
       };
     }
 
-    const lines = await this.deps.analyse(before, this.lineCount);
-    const best = lines[0];
-    if (!best) throw new Error("Stockfish returned no moves");
-    const score = await this.scoreOf(move, after, lines);
-    const loss = Math.max(0, best.score - score);
+    const { quick, lines } = await this.lookClosely(before);
+    const best = lines[0]!;
+    const { score, loss } = await this.compare(before, move.lan, quick, lines);
     const verdict = (right: boolean, title: string, detail?: string) => ({
       right,
       answer: best.uci,
@@ -204,14 +206,30 @@ export class Game {
       : verdict(false, `Not ${move.san}, but really close`, isSecond ? "It’s the second-best move." : "It’s nearly as good as the best move.");
   }
 
-  private async scoreOf(move: Move, after: string, lines: Line[]) {
-    const listed = lines.find((l) => l.uci === move.lan);
-    if (listed) return listed.score;
-    const position = new Chess(after);
-    if (position.isCheckmate()) return MATE;
-    if (position.isDraw()) return 0;
-    const replies = await this.deps.analyse(after, this.lineCount);
-    return -(replies[0]?.score ?? 0);
+  /**
+   * A quick look at many moves is too rough to say which of several good ones is
+   * best, let alone take a life over it, so the leaders are compared on their own.
+   */
+  private async lookClosely(fen: string) {
+    const quick = await this.deps.analyse(fen, this.lineCount);
+    if (!quick.length) throw new Error("Stockfish returned no moves");
+    const leaders = quick.slice(0, CONTENDERS).map((l) => l.uci);
+    return { quick, lines: await this.deps.analyse(fen, leaders.length, leaders) };
+  }
+
+  /** How far a move is behind the best one. */
+  private async compare(fen: string, uci: string, quick: Line[], lines: Line[]) {
+    const best = lines[0]!;
+    const known = lines.find((l) => l.uci === uci);
+    if (known) return { score: known.score, loss: best.score - known.score };
+    const rough = quick.find((l) => l.uci === uci);
+    if (rough && quick[0]!.score - rough.score > CLEAR) return { score: rough.score, loss: quick[0]!.score - rough.score };
+    const pair = await this.deps.analyse(fen, 2, [best.uci, uci]);
+    const scoreOf = (move: string) => pair.find((l) => l.uci === move)?.score;
+    const score = scoreOf(uci);
+    const bestScore = scoreOf(best.uci);
+    if (score === undefined || bestScore === undefined) throw new Error("Stockfish didn’t compare both moves");
+    return { score, loss: Math.max(0, bestScore - score) };
   }
 
   private lose(move: Move, feedback: Feedback, answer: string) {
@@ -269,10 +287,16 @@ export class Game {
     this.thinking = true;
     const fen = this.chess.fen();
     const turn = this.chess.turn();
+    const show = ([best]: Line[]) => {
+      if (best && this.chess.fen() === fen && this.state.phase !== "over") this.evaluate(best.score, turn);
+    };
+    // On the way to a chosen opening, Stockfish doesn't do the marking.
+    const marking = !this.route?.moves.has(epdOf(fen)) || this.state.target?.complete;
     this.deps
       .analyse(fen, this.lineCount)
-      .then(([best]) => {
-        if (best && this.chess.fen() === fen) this.evaluate(best.score, turn);
+      .then(async (lines) => {
+        show(lines);
+        if (marking && this.chess.fen() === fen) show((await this.lookClosely(fen)).lines);
       })
       // The bar is optional; checking a move reports engine trouble itself.
       .catch(() => {})

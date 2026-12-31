@@ -62,14 +62,14 @@ class AccountStore {
 
   signIn = async () => {
     const optionsJSON = await call<Parameters<typeof startAuthentication>[0]["optionsJSON"]>("POST", "sign-in/start", {});
-    const answer = await prompt(() => startAuthentication({ optionsJSON }));
+    const answer = await prompt(() => startAuthentication({ optionsJSON }), "No passkey was used. If you’re new here, create an account first.");
     this.welcome(await call<{ account: Account }>("POST", "sign-in/finish", answer));
   };
 
   /** Makes a passkey, for a new account or for another device when already signed in. */
   addPasskey = async (details: { username: string; code: string } | Record<string, never> = {}) => {
     const optionsJSON = await call<Parameters<typeof startRegistration>[0]["optionsJSON"]>("POST", "passkeys/start", details);
-    const answer = await prompt(() => startRegistration({ optionsJSON }));
+    const answer = await prompt(() => startRegistration({ optionsJSON }), "No passkey was saved. Try again when you’re ready.");
     this.welcome(await call<{ account: Account }>("POST", "passkeys/finish", answer));
   };
 
@@ -166,7 +166,7 @@ class AccountStore {
 }
 
 /** Shows the device's passkey prompt. */
-async function prompt<T>(show: () => Promise<T>) {
+async function prompt<T>(show: () => Promise<T>, dismissed: string) {
   try {
     return await show();
   } catch (error) {
@@ -174,7 +174,7 @@ async function prompt<T>(show: () => Promise<T>) {
     if (error instanceof WebAuthnError && error.code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") {
       throw new Problem("This device already has a passkey for your account.");
     }
-    if (error instanceof Error && error.name === "NotAllowedError") throw new Problem("No passkey was used. Try again when you’re ready.");
+    if (error instanceof Error && error.name === "NotAllowedError") throw new Problem(dismissed);
     throw new Problem("This browser couldn’t use a passkey. Check that a screen lock, Face ID or Touch ID is set up.");
   }
 }
