@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Marks } from "./Marks";
-import { allNames, covers, families, variationsOf, type Choice } from "./openings";
+import { covers, families, variationsOf, type Choice } from "./openings";
+import { search } from "./search";
 import { STRONG, type Strengths } from "./strength";
 
 const POPULAR = [
@@ -29,15 +30,8 @@ const POPULAR = [
 const popular = POPULAR.flatMap((name) => families.find((f) => f.name === name) ?? []);
 const others = families.filter((f) => !POPULAR.includes(f.name));
 
-const MAX_RESULTS = 60;
-/** Lets "grunfeld" find "Grünfeld" and "kings gambit" find "King's Gambit". */
-const plain = (text: string) =>
-  text
-    .normalize("NFD")
-    .replace(/[^\p{L}\p{N}\s]/gu, "")
-    .toLowerCase()
-    .replace(/defence/g, "defense");
-const searchable = allNames.map((choice) => ({ choice, text: plain(choice.name) }));
+/** With more found than this, they stay folded away under their openings. */
+const MAX_OPEN = 60;
 
 interface Props {
   chosen: string[];
@@ -47,15 +41,9 @@ interface Props {
 
 export function OpeningPicker({ chosen, strengths, onChange }: Props) {
   const [query, setQuery] = useState("");
-  const words = plain(query).split(/\s+/).filter(Boolean);
-  const results = useMemo(
-    () =>
-      searchable
-        .filter(({ text }) => words.every((w) => text.includes(w)))
-        .map(({ choice }) => choice)
-        .sort((a, b) => a.name.length - b.name.length),
-    [words.join(" ")],
-  );
+  const searching = !!query.trim();
+  const results = useMemo(() => (searching ? search(query) : []), [query]);
+  const matches = results.reduce((sum, g) => sum + (g.whole ? 0 : g.variations.length), 0);
 
   const toggle = (name: string) =>
     onChange(
@@ -64,8 +52,8 @@ export function OpeningPicker({ chosen, strengths, onChange }: Props) {
         : // Choosing a whole opening replaces any of its variations.
           [...chosen.filter((c) => !covers(name, c)), name],
     );
-  const row = (choice: Choice) => <Row key={choice.name} choice={choice} chosen={chosen} strengths={strengths} onToggle={toggle} />;
-  const group = (choice: Choice) => <Family key={choice.name} choice={choice} chosen={chosen} strengths={strengths} onToggle={toggle} />;
+  const shared = { chosen, strengths, onToggle: toggle };
+  const group = (choice: Choice) => <Family key={choice.name} choice={choice} {...shared} />;
 
   return (
     <>
@@ -107,21 +95,25 @@ export function OpeningPicker({ chosen, strengths, onChange }: Props) {
 
       {strengths && (
         <p className="hint">
-          The two pawns show how many you get right as White and as Black, averaged over your last three games. {STRONG} or more is
-          green.
+          Pawns show your average over the last three games as White and Black. Green starts at {STRONG}.
         </p>
       )}
 
-      {words.length ? (
-        <>
-          <div className="rows">{results.slice(0, MAX_RESULTS).map(row)}</div>
-          {!results.length && <p className="hint">Nothing called “{query}”. Try part of the name.</p>}
-          {results.length > MAX_RESULTS && (
-            <p className="hint">
-              Showing {MAX_RESULTS} of {results.length}. Type more to narrow it down.
-            </p>
-          )}
-        </>
+      {searching ? (
+        results.length ? (
+          <div className="rows">
+            {results.map(({ family, variations, whole }) =>
+              whole ? (
+                group(family)
+              ) : (
+                // Starts afresh with each search, so what was found is always on show.
+                <Family key={`${family.name} ${query}`} choice={family} found={variations} startOpen={matches <= MAX_OPEN} {...shared} />
+              ),
+            )}
+          </div>
+        ) : (
+          <p className="hint">Nothing called “{query}”. Try part of the name.</p>
+        )
       ) : (
         <>
           <h3>Popular</h3>
@@ -158,20 +150,32 @@ function Row({ choice: { name, pgn }, chosen, strengths, onToggle }: RowProps) {
   );
 }
 
-function Family(props: RowProps) {
-  const [open, setOpen] = useState(false);
+export const Chevron = () => (
+  <svg className="chevron" viewBox="0 0 12 12" aria-hidden="true">
+    <path d="M2.500 4.500 6 8l3.500-3.500" fill="none" stroke="currentColor" strokeWidth="1.600" />
+  </svg>
+);
+
+interface FamilyProps extends RowProps {
+  /** Just the variations a search found, rather than all of them. */
+  found?: Choice[];
+  startOpen?: boolean;
+}
+
+function Family({ found, startOpen = false, ...props }: FamilyProps) {
+  const [open, setOpen] = useState(startOpen);
   const { name } = props.choice;
-  const variations = useMemo(() => variationsOf(name), [name]);
+  const variations = useMemo(() => found ?? variationsOf(name), [name, found]);
+  const word = found ? "match" : "variation";
+  const words = found ? "matches" : "variations";
   return (
     <div className="family">
       <div className="family-head">
         <Row {...props} />
         {variations.length > 0 && (
-          <button aria-expanded={open} aria-label={`Variations of ${name}`} onClick={() => setOpen(!open)}>
-            {variations.length} <span className="word">{variations.length === 1 ? "variation" : "variations"}</span>
-            <svg viewBox="0 0 12 12" aria-hidden="true">
-              <path d="M2.500 4.500 6 8l3.500-3.500" fill="none" stroke="currentColor" strokeWidth="1.600" />
-            </svg>
+          <button aria-expanded={open} aria-label={`${found ? "Matching variations" : "Variations"} of ${name}`} onClick={() => setOpen(!open)}>
+            {variations.length} <span className="word">{variations.length === 1 ? word : words}</span>
+            <Chevron />
           </button>
         )}
       </div>

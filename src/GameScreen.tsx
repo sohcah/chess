@@ -173,6 +173,7 @@ function Status({ state }: { state: GameState }) {
       {phase === "over" && <h2>{state.result}</h2>}
       {feedback && <p className="verdict">{feedback.title}</p>}
       {feedback?.detail && <p>{feedback.detail}</p>}
+      {phase === "over" && state.answer && <p className="instead">Play {state.mistakes.at(-1)!.answer} instead.</p>}
       {phase !== "over" && <p className="prompt">{prompt}</p>}
     </section>
   );

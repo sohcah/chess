@@ -1,5 +1,5 @@
 import { startAuthentication, startRegistration, WebAuthnError } from "@simplewebauthn/browser";
-import { MAX_RECAP, type Account, type FullGame, type RecapGame } from "./records";
+import { MAX_RECAP, type Account, type FullGame, type PlayedGame, type RecapGame } from "./records";
 
 export type AccountState =
   | { status: "loading" }
@@ -89,6 +89,15 @@ class AccountStore {
     keep([...unsent(), { username: state.username, game }]);
     void this.sendUnsent();
   }
+
+  /** A game's moves and mistakes, which aren't part of the list. */
+  fullGame = async ({ id }: PlayedGame): Promise<FullGame> => {
+    const waiting = unsent().find((u) => u.game.id === id);
+    if (waiting) return waiting.game;
+    let game: FullGame | undefined;
+    await this.checked(async () => ({ game } = await call<{ game: FullGame }>("GET", `games/${id}`)));
+    return game!;
+  };
 
   addToRecap = async (game: RecapGame) => {
     const { state } = this;

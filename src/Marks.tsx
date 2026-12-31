@@ -39,7 +39,7 @@ export function Mark({ name, side, strengths }: { name: string; side: Side; stre
 const tidy = (n: number) => String(Math.round(n * 10) / 10);
 
 /** Red at none right, amber half way, green at ten. */
-function colourFor(average: number) {
+export function colourFor(average: number) {
   const share = Math.min(1, average / STRONG);
   return `oklch(${0.7 + 0.1 * Math.sin(share * Math.PI)} 0.155 ${25 + 125 * share})`;
 }

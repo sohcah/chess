@@ -41,6 +41,9 @@ it("keeps each person's games and recap list to themselves", async () => {
   await call("DELETE", "recap/r1", undefined, tokenFor(2));
   const { playedAt, moves, mistakes, ...rest } = game;
   expect(await accountOf(1)).toMatchObject({ username: "ann", games: [rest], recap: [{ id: "r1", ...entry }] });
+  expect((await call("GET", "games/g1", undefined, tokenFor(1))).body).toEqual({ game });
+  expect((await call("GET", "games/g1", undefined, tokenFor(2))).status).toBe(404);
+  expect((await call("GET", "games/g1")).status).toBe(401);
   expect(await accountOf(2)).toEqual({ username: "bob", games: [], recap: [] });
   await call("DELETE", "recap/r1", undefined, tokenFor(1));
   expect((await accountOf(1)).recap).toEqual([]);

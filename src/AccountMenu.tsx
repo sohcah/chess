@@ -21,7 +21,7 @@ export function useAttempt() {
   return { busy, problem, attempt };
 }
 
-export function AccountMenu({ state, onSignIn }: { state: AccountState; onSignIn: () => void }) {
+export function AccountMenu({ state, onSignIn, onHistory }: { state: AccountState; onSignIn: () => void; onHistory: () => void }) {
   const { busy, problem, attempt } = useAttempt();
   const [added, setAdded] = useState(false);
   if (state.status === "loading") return <div className="account" />;
@@ -44,6 +44,7 @@ export function AccountMenu({ state, onSignIn }: { state: AccountState; onSignIn
     <details className="account">
       <summary>{state.username}</summary>
       <div className="account-menu">
+        <button onClick={onHistory}>Your games</button>
         <button disabled={busy} onClick={async () => setAdded(await attempt(account.addPasskey))}>
           Add a passkey on this device
         </button>

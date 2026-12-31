@@ -15,6 +15,8 @@ export interface Settings {
   visuals: "classic" | "spectacular";
   /** Music and effects, in spectacular mode only. */
   sound: boolean;
+  /** On narrow screens, whether the settings that rarely change are showing. */
+  showAll: boolean;
 }
 
 export const LIMITS = { lives: [1, 10], bestCount: [1, 10], commonCount: [1, 10] } as const;
@@ -30,6 +32,7 @@ export const defaults: Settings = {
   practice: "chosen",
   visuals: "classic",
   sound: true,
+  showAll: false,
 };
 
 const KEY = "chess-openings-settings";

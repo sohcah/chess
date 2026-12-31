@@ -11,7 +11,7 @@ interface Props {
   side: "white" | "black";
   lastMove: string | null;
   canMove: boolean;
-  wrongMove: string | null;
+  wrongMove: string | string[] | null;
   answer: string | null;
   onMove: (uci: string) => void;
 }
@@ -52,7 +52,7 @@ export function Board({ fen, side, lastMove, canMove, wrongMove, answer, onMove 
       dests.set(m.from, to);
     }
     const shapes: DrawShape[] = [];
-    if (wrongMove) shapes.push(arrow(wrongMove, "red"));
+    for (const move of [wrongMove ?? []].flat()) shapes.push(arrow(move, "red"));
     if (answer) shapes.push(arrow(answer, "green"));
 
     board.current!.set({

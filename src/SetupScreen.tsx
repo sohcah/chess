@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from "react";
 import type { AccountState } from "./account";
 import { AccountMenu } from "./AccountMenu";
-import { OpeningPicker } from "./OpeningPicker";
+import { Chevron, OpeningPicker } from "./OpeningPicker";
 import { Extremes, RecapList } from "./PracticePanel";
 import { LIMITS, type Settings } from "./settings";
 import type { Strengths } from "./strength";
@@ -14,10 +14,11 @@ interface Props {
   onChange: (settings: Settings) => void;
   onPlay: () => void;
   onSignIn: () => void;
+  onHistory: () => void;
   failed: boolean;
 }
 
-export function SetupScreen({ settings, user, strengths, onChange, onPlay, onSignIn, failed }: Props) {
+export function SetupScreen({ settings, user, strengths, onChange, onPlay, onSignIn, onHistory, failed }: Props) {
   const set = (changes: Partial<Settings>) => onChange({ ...settings, ...changes });
   const { opponent } = settings;
   const practice = user.status === "in" ? settings.practice : "chosen";
@@ -28,9 +29,9 @@ export function SetupScreen({ settings, user, strengths, onChange, onPlay, onSig
       <header>
         <div>
           <h1>Chess openings practice</h1>
-          <p>Find the right move each time. A wrong move costs a life, then you try again.</p>
+          {user.status === "out" && <p>Find the right move each time. A wrong move costs a life, then you try again.</p>}
         </div>
-        <AccountMenu state={user} onSignIn={onSignIn} />
+        <AccountMenu state={user} onSignIn={onSignIn} onHistory={onHistory} />
       </header>
 
       <div className="options">
@@ -47,59 +48,74 @@ export function SetupScreen({ settings, user, strengths, onChange, onPlay, onSig
           />
         )}
         <Stepper label="Lives" limits={LIMITS.lives} value={settings.lives} onChange={(lives) => set({ lives })} />
-        <Choice
-          label="Opponent plays"
-          value={opponent}
-          onChange={(value) => set({ opponent: value })}
-          options={[
-            ["best", "Best moves"],
-            ["common", "Commonest"],
-            ["mixed", "A mix"],
-          ]}
-        />
-        {opponent !== "common" && (
-          <Stepper
-            label="Best moves to choose from"
-            limits={LIMITS.bestCount}
-            value={settings.bestCount}
-            onChange={(bestCount) => set({ bestCount })}
+        {/* Only on narrow screens, where the openings would otherwise be a long way down. */}
+        <button
+          className="show-all"
+          aria-expanded={settings.showAll}
+          aria-controls="more-settings"
+          onClick={() => set({ showAll: !settings.showAll })}
+        >
+          <span>
+            <span className="row-name">Game settings</span>
+            <span className="row-moves">{inBrief(settings)}</span>
+          </span>
+          <Chevron />
+        </button>
+        <div id="more-settings" className={settings.showAll ? "more-settings" : "more-settings closed"}>
+          <Choice
+            label={practice === "recap" ? "After the saved moves, opponent plays" : "Opponent plays"}
+            value={opponent}
+            onChange={(value) => set({ opponent: value })}
+            options={[
+              ["best", "Best moves"],
+              ["common", "Commonest"],
+              ["mixed", "A mix"],
+            ]}
           />
-        )}
-        {opponent !== "best" && (
-          <Stepper
-            label="Commonest moves to choose from"
-            limits={LIMITS.commonCount}
-            value={settings.commonCount}
-            onChange={(commonCount) => set({ commonCount })}
+          {opponent !== "common" && (
+            <Stepper
+              label="Best moves: up to"
+              limits={LIMITS.bestCount}
+              value={settings.bestCount}
+              onChange={(bestCount) => set({ bestCount })}
+            />
+          )}
+          {opponent !== "best" && (
+            <Stepper
+              label="Common moves: up to"
+              limits={LIMITS.commonCount}
+              value={settings.commonCount}
+              onChange={(commonCount) => set({ commonCount })}
+            />
+          )}
+          <Choice
+            label="Marking"
+            value={settings.generous ? "generous" : "exact"}
+            onChange={(value) => set({ generous: value === "generous" })}
+            options={[
+              ["exact", "Best move only"],
+              ["generous", "Generous"],
+            ]}
+            hint={
+              settings.generous
+                ? "A move nearly as good as the best counts."
+                : "A nearly-as-good move still costs a life."
+            }
           />
-        )}
-        <Choice
-          label="Marking"
-          value={settings.generous ? "generous" : "exact"}
-          onChange={(value) => set({ generous: value === "generous" })}
-          options={[
-            ["exact", "Best move only"],
-            ["generous", "Generous"],
-          ]}
-          hint={
-            settings.generous
-              ? "A move that’s nearly as good as the best is accepted, and you’re told what the best was."
-              : "A move that’s nearly as good still costs a life, but you’re told it was close."
-          }
-        />
-        <Choice
-          label="Visuals"
-          value={settings.visuals}
-          onChange={(visuals) => set({ visuals })}
-          options={[
-            ["classic", "Classic"],
-            ["spectacular", "Spectacular"],
-          ]}
-          hint={
-            settings.visuals === "spectacular" &&
-            "3D with particles, flashing effects and music. It needs a fairly quick computer or phone."
-          }
-        />
+          <Choice
+            label="Visuals"
+            value={settings.visuals}
+            onChange={(visuals) => set({ visuals })}
+            options={[
+              ["classic", "Classic"],
+              ["spectacular", "Spectacular"],
+            ]}
+            hint={
+              settings.visuals === "spectacular" &&
+              "3D with particles, flashing effects and music. It needs a fairly quick computer or phone."
+            }
+          />
+        </div>
         <div className="play">
           <button className="primary" onClick={onPlay} disabled={emptyRecap}>
             Play
@@ -144,6 +160,14 @@ export function SetupScreen({ settings, user, strengths, onChange, onPlay, onSig
     </main>
   );
 }
+
+/** The settings that can be tucked away, in a line. */
+const inBrief = ({ opponent, generous, visuals }: Settings) =>
+  [
+    { best: "Opponent plays best moves", common: "Opponent plays commonest moves", mixed: "Opponent plays a mix" }[opponent],
+    generous ? "generous marking" : "best move only",
+    `${visuals} visuals`,
+  ].join(", ");
 
 interface ChoiceProps<T> {
   label: string;

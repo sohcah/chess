@@ -22,6 +22,7 @@ Playing needs no account. Signing in keeps your games, and adds the strength col
 - Sign-in is by passkey only, using SimpleWebAuthn. No email address or password is stored. A passkey belongs to one hostname, so accounts don't work on the `workers.dev` address.
 - Creating an account needs the invite code. Someone who loses their passkey can get back in with a one-off code from `yarn recovery-code <name>`, entered in place of the invite code.
 - **Strength** (`src/strength.ts`) is the average number of right moves over the last three games with an opening, for each colour separately. Ten or more is full green. Games ended early don't count unless they had already reached ten. A game counts towards the opening it aimed for and, if it got there, the last one it reached.
+- **Your games**, in the account menu, lists every saved game and steps through its moves and mistakes.
 - **Same again** and recap games repeat the opponent's earlier replies for as long as you reach the same positions.
 
 ## How it decides

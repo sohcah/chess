@@ -113,7 +113,7 @@ input[type="checkbox"] {
 .setup {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 2rem 1rem 3rem;
+  padding: 1.5rem 1rem 3rem;
   display: grid;
   gap: 2rem;
 }
@@ -131,6 +131,20 @@ input[type="checkbox"] {
   display: grid;
   gap: 1.25rem;
   align-content: start;
+}
+.show-all {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  text-align: left;
+}
+.show-all .row-moves {
+  display: block;
+}
+.more-settings {
+  display: grid;
+  gap: 1.25rem;
 }
 .choice {
   border: 0;
@@ -325,7 +339,7 @@ input[type="checkbox"] {
 }
 .mark.untried svg {
   stroke: var(--muted);
-  opacity: 0.55;
+  opacity: 0.85;
 }
 .mark.untried.white svg {
   fill: none;
@@ -439,10 +453,11 @@ input[type="checkbox"] {
 .family-head .row:only-child {
   margin-right: 8.75rem;
 }
-.family-head button svg {
+.chevron {
+  flex: none;
   width: 12px;
 }
-.family-head button[aria-expanded="true"] svg {
+button[aria-expanded="true"] .chevron {
   rotate: 180deg;
 }
 .variations .row {
@@ -457,11 +472,115 @@ input[type="checkbox"] {
   .setup header {
     grid-column: 1 / -1;
   }
+  /* As tall as the openings beside it, so Play can stay on screen all the way down. */
   .options {
-    position: sticky;
-    top: 1.5rem;
-    align-self: start;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
   }
+  .show-all {
+    display: none;
+  }
+  .more-settings {
+    display: contents;
+  }
+  .play {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    bottom: 0;
+    padding: 0.75rem 0;
+    background: var(--ground);
+  }
+}
+
+/* Past games */
+.history {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 2rem 1rem 3rem;
+  display: grid;
+  gap: 1.5rem;
+}
+.history header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 1rem;
+}
+.history h2 {
+  margin-bottom: 0.5rem;
+}
+.history button.entry {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.history button.entry:hover {
+  background: var(--ground);
+}
+.history button.entry:focus-visible {
+  outline-offset: -3px;
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.5rem;
+}
+.steps button {
+  display: grid;
+  place-items: center;
+}
+.steps svg {
+  width: 24px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.replay .status {
+  min-height: 4.8rem;
+}
+.mistakes button {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.4rem 0.9rem;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+.mistakes button:focus-visible {
+  outline-offset: -3px;
+}
+.panel h2 + .rows {
+  margin-top: 0.4rem;
+}
+.replay .opening button {
+  float: right;
+  margin-left: 0.75rem;
+}
+.replay .moves button {
+  justify-self: start;
+  min-width: 3.5rem;
+  margin-left: -0.5rem;
+  padding: 0 0.5rem;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.replay .moves .number {
+  align-self: center;
+}
+.replay button[aria-current="true"] {
+  background: var(--good-ground);
+  color: var(--good);
+  font-weight: 600;
 }
 
 /* Game */
@@ -541,7 +660,8 @@ input[type="checkbox"] {
 .status.bad {
   background: var(--bad-ground);
 }
-.verdict {
+.verdict,
+.instead {
   font-weight: 600;
 }
 .good .verdict {
@@ -699,6 +819,13 @@ cg-board square.check {
 }
 
 @media (max-width: 599px) {
+  .picker .segments label {
+    flex: 1 1 auto;
+  }
+  .picker .segments span {
+    padding: 0.25rem;
+    white-space: nowrap;
+  }
   .family-head button {
     width: 4rem;
     padding: 0.4rem 0.75rem;
@@ -713,6 +840,9 @@ cg-board square.check {
 
 /* Keep Play in reach while scrolling the openings on a phone. */
 @media (max-width: 859px) {
+  .more-settings.closed {
+    display: none;
+  }
   .setup {
     padding-bottom: 7rem;
   }

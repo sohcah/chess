@@ -40,8 +40,13 @@ function distinct(nameOf: (o: Opening) => string): Choice[] {
 }
 
 export const families = distinct((o) => familyOf(o.name));
-export const allNames = distinct((o) => o.name);
 const variations = distinct((o) => (o.name.includes(":") ? variationOf(o.name) : o.name));
+const fullNames = distinct((o) => o.name);
+const isFullName = new Set(fullNames.map((c) => c.name));
+/** Some variations only appear in the data as the start of longer names. */
+export const allNames = [...fullNames, ...variations.filter((v) => !isFullName.has(v.name))].sort((a, b) =>
+  a.name.localeCompare(b.name),
+);
 export const variationsOf = (family: string) =>
   variations.filter((v) => v.name !== family && familyOf(v.name) === family);
 

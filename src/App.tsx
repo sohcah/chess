@@ -5,8 +5,9 @@ import { unlockAudio } from "./audio";
 import { createEngine } from "./engine";
 import { ENDED, Game, repliesIn } from "./game";
 import { GameScreen } from "./GameScreen";
+import { HistoryScreen } from "./HistoryScreen";
 import { loadCommonMoves } from "./popularity";
-import type { RecapGame } from "./records";
+import type { FullGame, RecapGame } from "./records";
 import { loadSettings, saveSettings, type Settings } from "./settings";
 import { SetupScreen } from "./SetupScreen";
 import { Strengths } from "./strength";
@@ -28,6 +29,7 @@ export function App() {
   const [settings, setSettings] = useState(loadSettings);
   const [round, setRound] = useState<Round | null>(null);
   const [failed, setFailed] = useState(false);
+  const [inHistory, setInHistory] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const user = useSyncExternalStore(account.subscribe, account.getState);
   useEffect(() => void account.load(), []);
@@ -108,6 +110,14 @@ export function App() {
       recapId: recapId ?? (recap.some((g) => g.id === id) ? id : null),
     });
 
+  const replay = (game: FullGame) => {
+    setInHistory(false);
+    return begin({ side: game.side, openings: game.target ? [game.target] : [] }, repliesIn(game.moves, game.side), {
+      lastScore: game.score,
+      recapId: recap.some((g) => g.id === game.id) ? game.id : null,
+    });
+  };
+
   const leave = () => {
     round?.game.dispose();
     setRound(null);
@@ -128,6 +138,8 @@ export function App() {
           onLeave={leave}
           onSignIn={() => setSigningIn(true)}
         />
+      ) : inHistory && user.status === "in" ? (
+        <HistoryScreen user={user} onAgain={replay} onLeave={() => setInHistory(false)} />
       ) : (
         <SetupScreen
           settings={settings}
@@ -136,6 +148,7 @@ export function App() {
           onChange={change}
           onPlay={() => play(true)}
           onSignIn={() => setSigningIn(true)}
+          onHistory={() => setInHistory(true)}
           failed={failed}
         />
       )}

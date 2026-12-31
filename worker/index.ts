@@ -65,10 +65,12 @@ async function route(request: Request, env: Env): Promise<Response> {
     return json({ account: await accountOf(env, session.user_id, session.username) }, 200, headers);
   }
   const recapId = path.match(/^\/api\/recap\/([\w-]{1,40})$/)?.[1];
-  if (!(path === "/api/games" && method === "POST") && !(recapId && ["PUT", "DELETE"].includes(method))) {
+  const gameId = method === "GET" && path.match(/^\/api\/games\/([\w-]{1,40})$/)?.[1];
+  if (!gameId && !(path === "/api/games" && method === "POST") && !(recapId && ["PUT", "DELETE"].includes(method))) {
     throw new Refusal(404, "Not found.");
   }
   if (!session) throw new Refusal(401, "You’ve been signed out. Sign in again.");
+  if (gameId) return readGame(env, session.user_id, gameId);
   if (!recapId) return saveGame(env, session.user_id, await bodyOf(request));
   if (method === "PUT") return addToRecap(env, session.user_id, recapId, await bodyOf(request));
   await env.DB.prepare("DELETE FROM recap WHERE user_id = ? AND id = ?").bind(session.user_id, recapId).run();
@@ -298,6 +300,19 @@ async function accountOf(env: Env, userId: number, username: string): Promise<Ac
 }
 
 // ---- Games ------------------------------------------------------------------
+
+async function readGame(env: Env, userId: number, id: string) {
+  const game = await env.DB.prepare(
+    `SELECT id, played_at AS playedAt, side, target, completed, reached, score, finished, moves, mistakes
+     FROM games WHERE user_id = ? AND id = ?`,
+  )
+    .bind(userId, id)
+    .first<Omit<FullGame, "mistakes"> & { mistakes: string }>();
+  if (!game) throw new Refusal(404, "That game isn’t here any more.");
+  return json({
+    game: { ...game, completed: !!game.completed, finished: !!game.finished, mistakes: JSON.parse(game.mistakes) as FullGame["mistakes"] },
+  });
+}
 
 async function saveGame(env: Env, userId: number, body: Body) {
   const game = body as Partial<FullGame>;
