@@ -163,11 +163,19 @@ export class Game {
       feedback: { tone: right ? "good" : "bad", title, detail } as Feedback,
     });
     if (move.lan === best.uci) return verdict(true, `${move.san} is the best move`);
-    if (loss <= LEVEL) return verdict(true, `${move.san} is right`, `It’s level with ${sanOf(before, best.uci)}.`);
-    if (loss > CLOSE) return verdict(false, `Not ${move.san}`, describeLoss(best.score, loss));
+    const bestSan = sanOf(before, best.uci);
+    const isSecond = move.lan === lines[1]?.uci;
+    if (loss <= LEVEL) {
+      const detail = isSecond ? `It’s Stockfish’s second choice, but level with ${bestSan}.` : `It’s level with ${bestSan}.`;
+      return verdict(true, `${move.san} is right`, detail);
+    }
+    if (loss > CLOSE) {
+      const detail = describeLoss(best.score, loss);
+      return verdict(false, `Not ${move.san}`, isSecond ? `It’s the second-best move, but not close. ${detail}` : detail);
+    }
     return this.settings.generous
-      ? verdict(true, "Really close!", `${move.san} is a very close second to ${sanOf(before, best.uci)}.`)
-      : verdict(false, `Not ${move.san}, but really close`, "It’s a very close second to the best move.");
+      ? verdict(true, "Really close!", `${move.san} is ${isSecond ? "the second-best move, just behind" : "nearly as good as the best move,"} ${bestSan}.`)
+      : verdict(false, `Not ${move.san}, but really close`, isSecond ? "It’s the second-best move." : "It’s nearly as good as the best move.");
   }
 
   private async scoreOf(move: Move, after: string, lines: Line[]) {

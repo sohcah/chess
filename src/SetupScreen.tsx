@@ -68,8 +68,8 @@ export function SetupScreen({ settings, onChange, onPlay, failed }: Props) {
           ]}
           hint={
             settings.generous
-              ? "A very close second is accepted, and you’re told which move just beat it."
-              : "A very close second still costs a life, but you’re told it was close."
+              ? "A move that’s nearly as good as the best is accepted, and you’re told what the best was."
+              : "A move that’s nearly as good still costs a life, but you’re told it was close."
           }
         />
         <div className="play">

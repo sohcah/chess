@@ -62,7 +62,23 @@ describe("lives", () => {
     expect(game.state.score).toBe(0);
   });
 
-  it("accepts a close second only in generous mode, and says so either way", async () => {
+  it("only calls a move second best when it is", async () => {
+    const feedback = async (scores: Record<string, number>, san: string, generous = true) => {
+      const { game, play } = setup({ generous, bestCount: 10 }, engine(scores));
+      await game.start();
+      await play(san);
+      return game.state.feedback;
+    };
+    const close = { e4: 60, d4: 40, c4: 35 };
+    expect((await feedback(close, "d4"))?.detail).toBe("d4 is the second-best move, just behind e4.");
+    expect((await feedback(close, "c4"))?.detail).toBe("c4 is nearly as good as the best move, e4.");
+    expect((await feedback(close, "d4", false))?.detail).toBe("It’s the second-best move.");
+    expect((await feedback({ e4: 200, d4: 100 }, "d4"))?.detail).toBe(
+      "It’s the second-best move, but not close. Stockfish says that’s 1.0 pawn worse than the best move.",
+    );
+  });
+
+  it("accepts a nearly best move only in generous mode, and says so either way", async () => {
     const scores = engine({ e4: 60, d4: 35, c4: 20, Nf3: 52 });
     const attempt = async (generous: boolean, san: string) => {
       const { game, play } = setup({ generous, bestCount: 10 }, scores);
@@ -70,7 +86,9 @@ describe("lives", () => {
       await play(san);
       return { lives: game.state.lives, text: `${game.state.feedback?.title} ${game.state.feedback?.detail}` };
     };
-    expect(await attempt(true, "d4")).toEqual({ lives: 3, text: "Really close! d4 is a very close second to e4." });
+    expect(await attempt(true, "d4")).toEqual({ lives: 3, text: "Really close! d4 is nearly as good as the best move, e4." });
+    // Nf3 is within the level margin of e4 here, and ranks second.
+    expect((await attempt(true, "Nf3")).text).toBe("Nf3 is right It’s Stockfish’s second choice, but level with e4.");
     const exact = await attempt(false, "d4");
     expect(exact.lives).toBe(2);
     expect(exact.text).toContain("really close");

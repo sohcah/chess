@@ -6,7 +6,7 @@ export interface Settings {
   opponent: "best" | "common" | "mixed";
   bestCount: number;
   commonCount: number;
-  /** Accept a move that comes a very close second, instead of only the best one. */
+  /** Accept any move that is nearly as good as the best one. */
   generous: boolean;
   /** Openings to practise; one is drawn for each game. Empty means anything goes. */
   openings: string[];
