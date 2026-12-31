@@ -6,7 +6,7 @@ const vertexShader = /* glsl */ `
 attribute vec4 aSeed;
 attribute vec3 aKing;
 attribute vec3 aKnight;
-uniform float uTime, uBeat, uEnergy, uMix, uSize, uBurst;
+uniform float uTime, uBeat, uEnergy, uMix, uSize, uBurst, uSwallow;
 uniform int uFrom, uTo;
 uniform vec3 uGlowA, uGlowB;
 varying vec3 vColor;
@@ -169,6 +169,13 @@ void main() {
     p.xz = turn(mid * 1.7) * p.xz * (1.0 + mid * 0.35);
     p.y += mid * (aSeed.x - 0.7) * 7.0;
   }
+  if (uSwallow > 0.0) {
+    // Everything winds down into the black hole.
+    float r = length(p.xz);
+    float pull = uSwallow * (0.35 + 0.5 * fract(aSeed.x * 9.0 + uTime * 0.12));
+    p.xz = turn(uSwallow * (uTime * 0.5 + 9.0 / (r + 2.0))) * p.xz * (1.0 - pull);
+    p.y = mix(p.y, -7.5 + (aSeed.y - 0.5) * 1.6, uSwallow * 0.92);
+  }
   float dist = length(p.xz);
   // Right moves send a wave out through the whole world.
   float wave = exp(-pow((dist - uBurst * 34.0) * 0.35, 2.0)) * (1.0 - uBurst);
@@ -233,6 +240,7 @@ export class Ambient {
     uLean: { value: 0.5 },
     uMix: { value: 1 },
     uBurst: { value: 1 },
+    uSwallow: { value: 0 },
     uSize: { value: 1 },
     uFrom: { value: 0 },
     uTo: { value: 0 },
@@ -294,6 +302,10 @@ export class Ambient {
 
   wave() {
     this.uniforms.uBurst.value = 0;
+  }
+
+  swallow(amount: number) {
+    this.uniforms.uSwallow.value = amount;
   }
 
   thin(share: number) {

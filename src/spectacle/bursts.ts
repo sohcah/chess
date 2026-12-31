@@ -3,7 +3,7 @@ import * as THREE from "three";
 const vertexShader = /* glsl */ `
 attribute vec3 aVelocity;
 attribute vec3 aColor;
-attribute vec4 aLife; // start, seconds, size, kind (0 flies out, 1 gathers in)
+attribute vec4 aLife; // start, seconds, size, kind (0 flies out, 1 gathers in, 2 gathers, holds, then scatters)
 uniform float uTime, uSize;
 varying vec4 vColor;
 void main() {
@@ -12,7 +12,14 @@ void main() {
   if (p < 0.0 || p >= 1.0) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; return; }
   vec3 at = position;
   float bright;
-  if (aLife.w > 0.5) {
+  if (aLife.w > 1.5) {
+    float q = 1.0 - smoothstep(0.0, 0.3, p);
+    float e = smoothstep(0.66, 1.0, p);
+    vec3 v = aVelocity * q;
+    v.xz = mat2(cos(q * 4.0), -sin(q * 4.0), sin(q * 4.0), cos(q * 4.0)) * v.xz;
+    at += v + aVelocity.zxy * e * e * 1.3 + 0.012 * sin(uTime * 5.0 + position.yzx * 30.0);
+    bright = smoothstep(0.0, 0.2, p) * (1.0 - e);
+  } else if (aLife.w > 0.5) {
     float q = 1.0 - p;
     float a = q * q * 5.0;
     vec3 v = aVelocity * q * q;
@@ -41,7 +48,7 @@ void main() {
 }
 `;
 
-const CAPACITY = 24_000;
+const CAPACITY = 40_000;
 
 /** Short-lived particles. The GPU moves them; the CPU only writes each one once. */
 export class Bursts {
@@ -79,7 +86,7 @@ export class Bursts {
   /** Calls `each` per particle to fill in where it starts, how it moves and its colour. */
   spawn(
     count: number,
-    options: { seconds: number; size: number; gather?: boolean; delay?: number },
+    options: { seconds: number; size: number; gather?: boolean; hold?: boolean; delay?: number },
     each: (i: number, position: THREE.Vector3, velocity: THREE.Vector3, color: THREE.Color) => void,
   ) {
     const start = this.next;
@@ -93,9 +100,9 @@ export class Bursts {
       this.life.setXYZW(
         at,
         this.uniforms.uTime.value + (options.delay ?? 0),
-        options.seconds * (0.5 + Math.random() * 0.5),
-        options.size * (0.5 + Math.random()),
-        options.gather ? 1 : 0,
+        options.seconds * (options.hold ? 1 : 0.5 + Math.random() * 0.5),
+        options.size * (options.hold ? 0.8 + Math.random() * 0.4 : 0.5 + Math.random()),
+        options.hold ? 2 : options.gather ? 1 : 0,
       );
     }
     if (start + count <= CAPACITY) this.dirty.push([start, count]);

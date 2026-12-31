@@ -140,27 +140,61 @@ export function scatter(geometry: THREE.BufferGeometry, count: number) {
   return points;
 }
 
+const PATTERN = /* glsl */ `
+varying vec3 vShape;
+uniform vec3 uRim, uVein;
+uniform float uPulse, uFlow, uStyleMix;
+uniform int uStyleFrom, uStyleTo;
+float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float noise3(vec3 x) {
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1,0,0)), f.x), mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+    mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float veins(int style, vec3 p) {
+  if (style == 1) return pow(0.5 + 0.5 * sin(p.y * 26.0 - uFlow * 3.0 + noise3(p * 6.0) * 9.0), 6.0); // glowing tides
+  if (style == 2) return smoothstep(0.09, 0.0, abs(noise3(p * 7.0 + vec3(0.0, -uFlow * 0.35, 0.0)) - 0.5)) * 1.5; // lava cracks
+  if (style == 3) return smoothstep(0.8, 1.0, sin(p.y * 44.0)) * (0.5 + 0.5 * sin(atan(p.z, p.x) * 12.0 + uFlow)); // gold inlay
+  if (style == 4) { vec3 q = p * 9.0; return smoothstep(0.86, 1.0, max(max(sin(q.x + q.y), sin(q.y * 1.3 - q.z)), sin(q.z * 1.2 + q.x))) * 0.8; } // ice facets
+  if (style == 5) return pow(noise3(p * 4.0 + uFlow * 0.3), 2.0) * 1.1; // drifting gas
+  return step(0.93, hash3(floor(p * 34.0))) * (0.5 + 0.5 * sin(uFlow * 3.0 + p.y * 40.0)) * 2.0; // stars
+}
+`;
+
 /** Glossy, with an edge glow that keeps both colours readable against any world. */
 export function pieceMaterial(white: boolean) {
-  const rim = { value: new THREE.Color("#ffffff") };
-  const pulse = { value: 0 };
+  const uniforms = {
+    uRim: { value: new THREE.Color("#ffffff") },
+    uVein: { value: new THREE.Color("#ffffff") },
+    uPulse: { value: 0 },
+    uFlow: { value: 0 },
+    uStyleFrom: { value: 0 },
+    uStyleTo: { value: 0 },
+    uStyleMix: { value: 1 },
+  };
   const material = new THREE.MeshStandardMaterial({
     color: white ? "#d6d1de" : "#0d0b16",
     roughness: white ? 0.28 : 0.22,
     metalness: white ? 0.05 : 0.55,
-    emissive: "#000000",
   });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uRim = rim;
-    shader.uniforms.uPulse = pulse;
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vShape;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvShape = position;");
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform vec3 uRim;\nuniform float uPulse;")
+      .replace("#include <common>", `#include <common>\n${PATTERN}`)
       .replace(
         "#include <emissivemap_fragment>",
         `#include <emissivemap_fragment>
         float edge = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), ${white ? "3.0" : "2.0"});
-        totalEmissiveRadiance += uRim * edge * (${white ? "0.35" : "1.1"} + uPulse);`,
+        // The new world's pattern climbs up the piece, behind a bright line.
+        float climb = uStyleMix * 1.8 - 0.2;
+        float vein = veins(vShape.y < climb ? uStyleTo : uStyleFrom, vShape);
+        float line = smoothstep(0.09, 0.0, abs(vShape.y - climb)) * step(uStyleMix, 0.999);
+        ${white ? "diffuseColor.rgb = mix(diffuseColor.rgb, uVein, saturate(vein) * 0.4);" : ""}
+        totalEmissiveRadiance += uRim * edge * (${white ? "0.35" : "1.1"} + uPulse) + uVein * vein * (${white ? "0.1" : "0.55"} + uPulse * 0.5) + uVein * line * 1.6;`,
       );
   };
-  return { material, rim, pulse };
+  return { material, uniforms };
 }

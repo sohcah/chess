@@ -24,7 +24,7 @@ yarn deploy   # build, test and publish to Cloudflare Workers
 
 ## Spectacular mode
 
-An optional 3D board in `src/spectacle/`, built with three.js and loaded only when it's switched on. Everything in it, including the pieces, creatures and music, is generated in code, so there are no asset files. The world depends on the first letter of the opening's ECO code (`worlds.ts`). It lowers its own detail on slow machines, calms down when the device asks for reduced motion, and falls back to the classic board where WebGL isn't available.
+An optional 3D board in `src/spectacle/`, built with three.js and loaded only when it's switched on. Everything in it, including the pieces, creatures and music, is generated in code, so there are no asset files. The world depends on the first letter of the opening's ECO code (`worlds.ts`). Each kind of piece has its own signature move, five right moves in a row opens the Zone, and running out of lives opens a black hole. It lowers its own detail on slow machines, calms down when the device asks for reduced motion, and falls back to the classic board where WebGL isn't available.
 
 ## Data
 

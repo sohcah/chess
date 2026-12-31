@@ -9,10 +9,13 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import { whiteShare } from "../EvaluationBar";
 import type { GameState } from "../game";
 import { Ambient } from "./ambient";
+import { Bolts } from "./bolts";
 import { Bursts } from "./bursts";
 import { changesBetween, placementOf, type Placement } from "./changes";
+import { Debris } from "./debris";
 import { Music } from "./music";
 import { pieceGeometry, pieceMaterial, ROLES, scatter, type Role } from "./pieces";
+import { BlackHole, Hyperspace, Skyline } from "./surroundings";
 import { VOID, worldFor, type World } from "./worlds";
 
 interface Piece {
@@ -35,12 +38,15 @@ interface Ripple {
   color: THREE.Color;
 }
 
+const ORIGIN = new THREE.Vector3();
 const GOLD = new THREE.Color("#ffcf5a");
 const RED = new THREE.Color("#ff2a3d");
 const GREEN = new THREE.Color("#4dffa0");
 const DEEP_GREEN = new THREE.Color("#0c9a58");
 const WHITE = new THREE.Color("#ffffff");
 const DRAG_HEIGHT = 0.55;
+/** Right moves in a row that open the Zone. */
+export const ZONE_AT = 5;
 
 const squareName = (file: number, rank: number) => "abcdefgh"[file]! + (rank + 1);
 const fileOf = (square: string) => square.charCodeAt(0) - 97;
@@ -56,6 +62,8 @@ const finish = {
     uFlashColor: { value: new THREE.Color() },
     uRipple: { value: new THREE.Vector4(0.5, 0.5, 9, 0) }, // centre, radius, strength
     uAspect: { value: 1 },
+    uRays: { value: 0 },
+    uRaysFrom: { value: new THREE.Vector2(0.5, 0.5) },
     uTime: { value: 0 },
   },
   vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
@@ -64,9 +72,25 @@ const finish = {
     uniform float uAberration, uHurt, uFlash, uAspect, uTime;
     uniform vec3 uFlashColor;
     uniform vec4 uRipple;
+    uniform float uRays;
+    uniform vec2 uRaysFrom;
     varying vec2 vUv;
+    vec2 hash2(vec2 p) { return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
     void main() {
       vec2 uv = vUv;
+      float crack = 0.0;
+      if (uHurt > 0.04) {
+        // A mistake cracks the screen like glass, and it heals.
+        vec2 q = uv * vec2(uAspect, 1.0) * 6.0, cell = floor(q), best = vec2(0.0);
+        float d1 = 9.0, d2 = 9.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+          vec2 c = cell + vec2(float(x), float(y));
+          float d = length(c + hash2(c) - q);
+          if (d < d1) { d2 = d1; d1 = d; best = c; } else d2 = min(d2, d);
+        }
+        uv += (hash2(best + 3.0) - 0.5) * 0.05 * uHurt * uHurt;
+        crack = smoothstep(0.045, 0.0, d2 - d1) * uHurt * uHurt;
+      }
       vec2 away = (uv - uRipple.xy) * vec2(uAspect, 1.0);
       float d = length(away);
       float ring = exp(-pow((d - uRipple.z) * 14.0, 2.0)) * uRipple.w;
@@ -74,6 +98,19 @@ const finish = {
       uv.x += uHurt * 0.006 * sin(uv.y * 60.0 + uTime * 30.0) * step(0.5, fract(uv.y * 9.0 + uTime * 3.0));
       vec2 split = (uv - 0.5) * (uAberration + ring * 0.012 + uHurt * 0.012);
       vec3 c = vec3(texture2D(tDiffuse, uv + split).r, texture2D(tDiffuse, uv).g, texture2D(tDiffuse, uv - split).b);
+      if (uRays > 0.01) {
+        vec2 ray = (uRaysFrom - uv) / 12.0 * 0.55;
+        vec2 at = uv;
+        vec3 light = vec3(0.0);
+        float fade = 1.0;
+        for (int i = 0; i < 12; i++) {
+          at += ray;
+          light += max(texture2D(tDiffuse, at).rgb - 0.6, 0.0) * fade;
+          fade *= 0.9;
+        }
+        c += light * uRays * 0.16;
+      }
+      c += crack * vec3(1.0, 0.75, 0.75) * 0.7;
       float grey = dot(c, vec3(0.3, 0.59, 0.11));
       c = mix(c, vec3(grey * 1.15, grey * 0.35, grey * 0.4), uHurt * 0.65);
       c += uFlashColor * uFlash * (0.25 + 0.75 * smoothstep(0.9, 0.1, d));
@@ -88,6 +125,8 @@ export interface SceneOptions {
   /** Where to put the full-page canvas. */
   stage: HTMLElement;
   onMove: (move: string) => void;
+  /** Called as the run of right moves grows or breaks. */
+  onStreak: (streak: number) => void;
   sound: boolean;
   /** For people who have asked their device for less motion. */
   calm: boolean;
@@ -103,11 +142,23 @@ export class SpectacleScene {
   private environment: THREE.Texture;
   private ambient: Ambient;
   private bursts = new Bursts();
+  private debris = new Debris();
+  private bolts = new Bolts();
+  private skyline = new Skyline();
+  private hyperspace: Hyperspace;
+  private hole = new BlackHole();
+  private comets: { at: THREE.Vector3; velocity: THREE.Vector3; life: number; color: THREE.Color }[] = [];
+  private nextWonder = 7;
   private music: Music;
 
   private tiles: THREE.InstancedMesh;
   private tileGlow = new THREE.InstancedBufferAttribute(new Float32Array(64 * 3), 3);
   private tileLift = new Float32Array(64);
+  /** When each tile starts to turn over into the new world, or fall away. */
+  private tileFlip = new Float32Array(64).fill(-99);
+  private tileFall = new Float32Array(64).fill(Infinity);
+  private tileHop = new Float32Array(64);
+  private oldWorld: World = VOID;
   private labels: THREE.Mesh[] = [];
   private edge: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>;
   private lamps: [THREE.PointLight, THREE.PointLight];
@@ -126,6 +177,12 @@ export class SpectacleScene {
   private legal = new Map<string, Set<string>>();
   private world: World = VOID;
   private streak = 0;
+  private zone = 0;
+  /** Slow motion: 1 is normal speed. */
+  private pace = 1;
+  private slowFor = 0;
+  private focus = new THREE.Vector3();
+  private focusOn = 0;
   private energy = 0;
   private shake = 0;
   private hurt = 0;
@@ -133,6 +190,10 @@ export class SpectacleScene {
   private punch = 0;
   private screenRipple = 1;
   private weightless = 0;
+  /** The opening family last spelled out, and how far the lights are down for it. */
+  private written = "";
+  private dim = 0;
+  private dimUntil = 0;
   private celebrating = 0;
   private nextFirework = 0;
   private intro = 0;
@@ -143,6 +204,7 @@ export class SpectacleScene {
   private pointer = new THREE.Vector2();
   private ray = new THREE.Raycaster();
 
+  private near = 0;
   private yaw = 0;
   private distance = 18;
   private aim = new THREE.Vector2();
@@ -173,7 +235,9 @@ export class SpectacleScene {
     this.geometries = Object.fromEntries(ROLES.map((r) => [r, pieceGeometry(r)])) as Record<Role, THREE.BufferGeometry>;
     this.samples = Object.fromEntries(ROLES.map((r) => [r, scatter(this.geometries[r], 700)])) as Record<Role, Float32Array>;
     this.ambient = new Ambient(this.world, this.geometries.k, this.geometries.n, small ? 26_000 : 70_000);
-    this.scene.add(this.ambient.group, this.bursts.points);
+    this.hyperspace = new Hyperspace(small ? 160 : 420);
+    this.scene.add(this.ambient.group, this.bursts.points, this.debris.mesh, this.bolts.group);
+    this.scene.add(this.skyline.mesh, this.hyperspace.mesh, this.hole.group);
 
     const sun = new THREE.DirectionalLight("#fff4e6", 1.7);
     sun.position.set(-5, 11, 5);
@@ -281,10 +345,15 @@ export class SpectacleScene {
 
     if (!before) {
       this.orientLabels();
-      const eco = state.reached.at(-1)?.eco;
-      if (eco) this.enter(worldFor(eco));
+      const reached = state.reached.at(-1);
+      if (reached) {
+        this.enter(worldFor(reached.eco));
+        this.written = reached.name.split(":")[0]!;
+      }
       this.streak = state.score;
+      this.options.onStreak(this.streak);
       this.energy = this.targetEnergy();
+      this.music.setZone(this.streak >= ZONE_AT);
       return;
     }
     if (state.lives < before.lives) this.onWrong(state);
@@ -310,6 +379,8 @@ export class SpectacleScene {
 
   private onRight(state: GameState) {
     this.streak++;
+    this.options.onStreak(this.streak);
+    if (this.streak === ZONE_AT) this.openZone();
     const at = state.lastMove ? place(this.mySquare(state), 0.3) : new THREE.Vector3();
     const size = 1 + Math.min(3, this.streak * 0.25);
     this.ripple(at, 0.13 + size * 0.05, this.glow(0));
@@ -330,6 +401,8 @@ export class SpectacleScene {
 
   private onWrong(state: GameState) {
     this.streak = 0;
+    this.options.onStreak(0);
+    this.music.setZone(false);
     this.hurt = 1;
     this.shake = 1;
     const at = place(state.wrongMove?.slice(2, 4) ?? "e4", 0.2);
@@ -340,11 +413,27 @@ export class SpectacleScene {
     this.music.wrong();
   }
 
+  private openZone() {
+    this.music.setZone(true);
+    this.setFlash(this.glow(0), 0.16);
+    this.kickScreen(new THREE.Vector3(), 1.4);
+    this.beam.userData.age = 0;
+    for (let i = 0; i < 3; i++) this.ring(new THREE.Vector3(), 14 + i * 7, 1.4 + i * 0.4, this.glow(i % 2 ? 1 : 0));
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const edge = new THREE.Vector3(Math.cos(a) * 5.6, 0, Math.sin(a) * 5.6);
+      this.bolts.lightning(edge, edge.clone().multiplyScalar(1.7).setY(9), this.glow(i % 2 ? 1 : 0), 0.04, 0.9);
+    }
+  }
+
   private onOpening(state: GameState) {
     const opening = state.reached.at(-1)!;
     const next = worldFor(opening.eco);
     const changed = next !== this.world;
-    this.enter(next);
+    this.enter(next, this.lastMine);
+    const family = opening.name.split(":")[0]!;
+    if (!this.options.calm && family !== this.written) this.write(family);
+    this.written = family;
     const colors = [new THREE.Color(next.glow[0]), new THREE.Color(next.glow[1]), WHITE];
     // Sparks climb out of the edges of the board.
     this.bursts.spawn(changed ? 2200 : 900, { seconds: 2.8, size: 1.1 }, (_, position, velocity, color) => {
@@ -357,8 +446,7 @@ export class SpectacleScene {
     });
     this.beam.userData.age = 0;
     this.ring(new THREE.Vector3(), changed ? 22 : 12, 2, colors[0]!);
-    this.ambient.wave();
-    this.setFlash(colors[0]!, changed ? 0.1 : 0.04);
+    this.setFlash(colors[0]!, changed ? 0.06 : 0.03);
     this.music.arrive(changed);
   }
 
@@ -375,7 +463,15 @@ export class SpectacleScene {
       velocity.set(position.x * 0.5, 2 + Math.random() * 6, position.z * 0.5);
       color.copy(Math.random() < 0.6 ? RED : this.glow(0));
     });
-    this.music.boom();
+    this.music.collapse();
+    this.music.setZone(false);
+    if (this.options.calm) return;
+    this.hole.begin();
+    // Squares nobody needs any more drop into it; the answer stays standing.
+    const keep = new Set([...this.placement.keys(), ...[state.answer, state.wrongMove].flatMap((m) => (m ? [m.slice(0, 2), m.slice(2, 4)] : []))]);
+    for (let i = 0; i < 64; i++) {
+      if (!keep.has(squareName(i % 8, i >> 3))) this.tileFall[i] = this.time + 0.9 + Math.random() * 3.2;
+    }
   }
 
   private celebrate(seconds: number) {
@@ -383,7 +479,19 @@ export class SpectacleScene {
     this.nextFirework = this.time;
   }
 
-  private enter(world: World) {
+  private enter(world: World, from: string | null = null) {
+    if (world !== this.world) {
+      this.oldWorld = this.world;
+      const start = place(from ?? "e4");
+      for (let i = 0; i < 64; i++) {
+        this.tileFlip[i] = this.options.calm ? -99 : this.time + 0.1 + Math.hypot((i % 8) - 3.5 - start.x, 3.5 - (i >> 3) - start.z) * 0.1;
+      }
+      for (const { uniforms } of [this.looks.white, this.looks.black]) {
+        uniforms.uStyleFrom.value = this.world.formation;
+        uniforms.uStyleTo.value = world.formation;
+        uniforms.uStyleMix.value = 0;
+      }
+    }
     this.world = world;
     this.ambient.setWorld(world);
     this.music.setWorld(world);
@@ -415,9 +523,10 @@ export class SpectacleScene {
       if (!piece) continue;
       const from = piece.mesh.position.clone();
       this.pieces.set(to, piece);
-      piece.square = to;
       const mine = piece.white === (state.side === "white");
       if (mine) this.lastMine = to;
+      const castling = piece.role === "r" && travellers.length > 1;
+      if (!state.wrongMove && !castling) this.signature(piece.role, place(piece.square), place(to));
       const far = from.distanceTo(place(to));
       const dragged = this.drag?.piece === piece || from.y > 0.3;
       if (this.drag?.piece === piece) this.drag = null;
@@ -429,6 +538,7 @@ export class SpectacleScene {
         height: dragged ? 0 : piece.role === "n" ? 1.7 : 0.35 + far * 0.07,
         land: () => this.land(piece, victims.get(to), from, mine),
       };
+      piece.square = to;
     }
     added.forEach(({ square, piece: code }, i) => {
       const piece = this.makePiece(code, square);
@@ -480,6 +590,17 @@ export class SpectacleScene {
     if (victim) {
       const push = at.clone().sub(from).setY(0).normalize().multiplyScalar(4.5).setY(2.5);
       this.shatter(victim, push);
+      this.debris.smash(this.samples[victim.role], at, push, victim.white ? new THREE.Color("#d6d1de") : new THREE.Color("#241f38"), 70);
+      if (!this.options.calm) {
+        this.slowFor = 0.75;
+        this.focus.copy(at);
+        this.focusOn = 1;
+        this.music.hush(1);
+      }
+      for (let i = 0; i < 5; i++) {
+        const out = new THREE.Vector3().randomDirection().multiplyScalar(2.6);
+        this.bolts.lightning(at.clone().setY(0.4), out.setY(Math.abs(out.y)).add(at), color, 0.022, 0.35);
+      }
       this.ripple(at, 0.34, color);
       this.ring(at, 7, 1, victim.white ? WHITE : color);
       this.shake = Math.max(this.shake, 0.55);
@@ -506,11 +627,58 @@ export class SpectacleScene {
     });
   }
 
+  /** Every kind of piece crosses the board in its own style. */
+  private signature(role: Role, from: THREE.Vector3, to: THREE.Vector3) {
+    const a = this.glow(0);
+    const b = this.glow(1);
+    const low = from.clone().setY(0.35);
+    const high = to.clone().setY(0.35);
+    const steps = Math.round(Math.max(Math.abs(to.x - from.x), Math.abs(to.z - from.z)));
+    this.music.signature(role);
+    if (role === "q") {
+      this.bolts.laser(low, high, a);
+      this.ring(from, 3.5, 0.8, b);
+      this.ring(to, 5, 1, a);
+      this.bursts.spawn(steps * 90, { seconds: 1.5, size: 0.7 }, (_, position, velocity, color) => {
+        position.lerpVectors(low, high, Math.random());
+        velocity.randomDirection().multiplyScalar(1.6);
+        color.copy(a).lerp(WHITE, Math.random());
+      });
+    } else if (role === "b") {
+      for (let i = 0; i < 3; i++) this.bolts.lightning(low, high, i ? b : a, 0.03 - i * 0.006, 0.4 + i * 0.12);
+    } else if (role === "r") {
+      // The squares it crosses heave up one after another.
+      for (let i = 0; i <= steps; i++) {
+        const at = from.clone().lerp(to, steps ? i / steps : 0);
+        this.ripple(at, 0.2, i % 2 ? b : a, i * 0.06);
+        this.bursts.explode(at.setY(0.1), [a, b], 50, 2.4, 1, 0.7, i * 0.06);
+      }
+      this.shake = Math.max(this.shake, 0.4);
+    } else if (role === "n") {
+      const middle = from.clone().lerp(to, 0.5).setY(2);
+      this.bursts.spawn(420, { seconds: 1.4, size: 0.8 }, (i, position, velocity, color) => {
+        // A rainbow of an arc, the way it jumped.
+        const t = i / 420;
+        position.lerpVectors(from, middle, t).lerp(high.clone().lerpVectors(middle, to, t), t);
+        velocity.randomDirection().multiplyScalar(0.5);
+        color.setHSL(t * 0.85, 0.9, 0.6);
+      });
+      this.ripple(to, 0.3, a, 0.35);
+    } else if (role === "k") {
+      this.bursts.spawn(360, { seconds: 2, size: 0.8 }, (i, position, velocity, color) => {
+        const angle = (i / 360) * Math.PI * 2;
+        position.set(to.x + Math.cos(angle) * 0.5, 1.5 + Math.max(0, Math.sin(angle * 5)) * 0.4, to.z + Math.sin(angle) * 0.5);
+        velocity.set(Math.cos(angle) * 0.4, 0.5, Math.sin(angle) * 0.4);
+        color.copy(GOLD);
+      });
+    }
+  }
+
   // ---- One-off effects -----------------------------------------------------
 
-  private ripple(at: THREE.Vector3, strength: number, color: THREE.Color) {
-    this.ripples.push({ x: at.x, z: at.z, start: this.time, strength: this.options.calm ? strength * 0.3 : strength, color });
-    if (this.ripples.length > 14) this.ripples.shift();
+  private ripple(at: THREE.Vector3, strength: number, color: THREE.Color, delay = 0) {
+    this.ripples.push({ x: at.x, z: at.z, start: this.time + delay, strength: this.options.calm ? strength * 0.3 : strength, color });
+    if (this.ripples.length > 30) this.ripples.shift();
   }
 
   private ring(at: THREE.Vector3, size: number, seconds: number, color: THREE.Color) {
@@ -521,6 +689,46 @@ export class SpectacleScene {
     ring.mesh.position.set(at.x, 0.14, at.z);
     ring.mesh.material.color.copy(color);
     ring.mesh.visible = true;
+  }
+
+  /** Spells something out in particles, above the board and facing the camera. */
+  private write(text: string) {
+    const words = text.split(" ");
+    let lines = [text];
+    if (text.length > 13 && words.length > 1) {
+      const breaks = words.slice(1).map((_, i) => [words.slice(0, i + 1).join(" "), words.slice(i + 1).join(" ")]);
+      lines = breaks.sort((x, y) => Math.max(...x.map((l) => l.length)) - Math.max(...y.map((l) => l.length)))[0]!;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 130 * lines.length;
+    const pen = canvas.getContext("2d", { willReadFrequently: true })!;
+    pen.font = "600 104px system-ui, sans-serif";
+    pen.textAlign = "center";
+    pen.textBaseline = "middle";
+    lines.forEach((line, i) => pen.fillText(line, 450, 65 + i * 130, 880));
+    const { data } = pen.getImageData(0, 0, canvas.width, canvas.height);
+    const inked: number[] = [];
+    for (let i = 3; i < data.length; i += 4 * 3) if (data[i]! > 140) inked.push(i >> 2);
+    if (!inked.length) return;
+
+    this.dimUntil = this.time + 2.3;
+    const tilt = 0.93;
+    const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    const up = new THREE.Vector3(-Math.sin(this.yaw) * Math.sin(tilt), Math.cos(tilt), -Math.cos(this.yaw) * Math.sin(tilt));
+    const a = this.glow(0).lerp(WHITE, 0.25);
+    const b = this.glow(1).lerp(WHITE, 0.25);
+    this.bursts.spawn(this.quality < 1 ? 4500 : 8500, { seconds: 3.3, size: 0.27, hold: true }, (_, position, velocity, color) => {
+      const pixel = inked[Math.floor(Math.random() * inked.length)]!;
+      const x = (pixel % canvas.width) - 450;
+      const y = canvas.height / 2 - Math.floor(pixel / canvas.width);
+      position
+        .set(0, 2.4, 0)
+        .addScaledVector(right, x * 0.0082)
+        .addScaledVector(up, y * 0.0082);
+      velocity.randomDirection().multiplyScalar(3 + Math.random() * 6);
+      color.lerpColors(a, b, x / 900 + 0.5).multiplyScalar(0.8);
+    });
   }
 
   private setFlash(color: THREE.Color, amount: number) {
@@ -813,13 +1021,14 @@ export class SpectacleScene {
   }
 
   /** Puts the camera in place on White's side; the yaw is added on top. */
-  private stand(swing: number, rise: number, pull: number, yaw = 0) {
+  private stand(swing: number, rise: number, pull: number, yaw = 0, look = ORIGIN) {
     const tilt = 0.93 + rise;
     const d = this.distance * (1 + pull);
     const flat = Math.cos(tilt) * d;
     const angle = yaw + swing;
     this.camera.position.set(Math.sin(angle) * flat, Math.sin(tilt) * d, Math.cos(angle) * flat);
-    this.camera.lookAt(0, 0, 0);
+    this.camera.position.add(look);
+    this.camera.lookAt(look);
     this.camera.updateMatrixWorld();
     this.camera.updateProjectionMatrix();
   }
@@ -828,13 +1037,18 @@ export class SpectacleScene {
     this.frame = requestAnimationFrame(this.tick);
     const elapsed = (now - this.last) / 1000;
     this.last = now;
-    const dt = Math.min(0.05, Math.max(0.001, elapsed));
+    const real = Math.min(0.05, Math.max(0.001, elapsed));
+    this.slowFor = Math.max(0, this.slowFor - real);
+    this.pace += ((this.slowFor > 0 ? 0.2 : 1) - this.pace) * Math.min(1, real * (this.slowFor > 0 ? 18 : 5));
+    const dt = real * this.pace;
     this.time += dt;
     this.adapt(elapsed);
     const beat = this.music.beat();
+    const zoneTarget = this.streak >= ZONE_AT && this.state?.phase !== "over" ? 1 : 0;
+    this.zone += (zoneTarget - this.zone) * Math.min(1, real * (zoneTarget ? 1.6 : 4));
     this.energy += (this.targetEnergy() - this.energy) * Math.min(1, dt * 1.5);
 
-    this.moveCamera(dt);
+    this.moveCamera(real, beat);
     this.moveTiles(dt, beat);
     this.movePieces(dt);
     this.moveEffects(dt, beat);
@@ -857,8 +1071,10 @@ export class SpectacleScene {
     this.resize();
   }
 
-  private moveCamera(dt: number) {
+  private moveCamera(dt: number, beat: number) {
     this.fit();
+    if (this.slowFor <= 0) this.focusOn = 0;
+    this.near += (this.focusOn - this.near) * Math.min(1, dt * (this.focusOn ? 7 : 3));
     const { calm } = this.options;
     this.intro = Math.min(1, this.intro + dt / (calm ? 0.01 : 2.4));
     const arrive = (1 - this.intro) ** 3;
@@ -866,10 +1082,11 @@ export class SpectacleScene {
     this.shake *= Math.exp(-dt * 5);
     const sway = calm ? 0 : 1;
     this.stand(
-      arrive * 1.5 + sway * (Math.sin(this.time * 0.17) * 0.03 + this.pointer.x * 0.025),
+      arrive * 1.5 + sway * (Math.sin(this.time * 0.17) * (0.03 + this.zone * 0.035) + this.pointer.x * 0.025 + this.near * 0.16),
       -arrive * 0.6 + sway * (Math.sin(this.time * 0.23) * 0.015 + this.pointer.y * 0.012),
-      arrive * 0.9 - sway * this.punch * 0.035,
+      arrive * 0.9 - sway * (this.punch * 0.035 + this.near * 0.27 + beat * this.energy * 0.008),
       this.yaw,
+      tempLook.copy(this.focus).multiplyScalar(this.near * 0.5),
     );
     const jolt = calm ? 0 : this.shake * this.shake * 26;
     this.camera.setViewOffset(
@@ -892,8 +1109,11 @@ export class SpectacleScene {
     const checked = this.checkedKing(state.fen);
     const light = tint.a.set(this.world.tiles.light);
     const dark = tint.b.set(this.world.tiles.dark);
+    const oldLight = tint.e.set(this.oldWorld.tiles.light);
+    const oldDark = tint.f.set(this.oldWorld.tiles.dark);
     const glowA = tint.c.set(this.world.glow[0]);
     const throb = 0.5 + 0.5 * Math.sin(this.time * 5);
+    this.dim += ((this.time < this.dimUntil ? 1 : 0) - this.dim) * Math.min(1, dt * 5);
     this.ripples = this.ripples.filter((r) => this.time - r.start < 2.4);
 
     for (let i = 0; i < 64; i++) {
@@ -915,7 +1135,15 @@ export class SpectacleScene {
         y -= Math.sin(front * 2.1) * r.strength * force;
         glow.addScaled(r.color, force * r.strength * 5);
       }
-      const base = tint.d.copy(isLight ? light : dark);
+      const flip = THREE.MathUtils.clamp((this.time - this.tileFlip[i]!) / 0.55, 0, 1);
+      this.tileHop[i] = Math.sin(flip * Math.PI) * 0.72;
+      if (flip > 0 && flip < 1) glow.addScaled(glowA, 0.45);
+      const base = tint.d.copy(flip > 0.5 ? (isLight ? light : dark) : isLight ? oldLight : oldDark);
+      // In the Zone the board turns into a light show, in time with the music.
+      if (this.zone > 0.01) {
+        const wave = Math.sin(Math.hypot(x, z) * 1.5 - this.time * 5) ** 8;
+        glow.addScaled(glowA, this.zone * (wave * 0.26 + beat * 0.06));
+      }
       if (last.includes(square)) base.lerp(GOLD, 0.45);
       if (square === this.selected) base.lerp(GOLD, 0.8);
       if (targets?.has(square)) base.lerp(DEEP_GREEN, 0.85);
@@ -932,8 +1160,26 @@ export class SpectacleScene {
       }
       if (this.weightless) y += Math.sin(this.time * 0.9 + i * 1.7) * 0.07 * this.weightless;
       this.tileLift[i]! += (y - this.tileLift[i]!) * Math.min(1, dt * 22);
-      matrix.makeTranslation(x, this.tileLift[i]!, z);
+      const falling = this.time - this.tileFall[i]!;
+      if (falling > 2.2) matrix.makeScale(0, 0, 0);
+      else {
+        // Turns about its own middle, which sits just under the surface.
+        spin.set(flip * Math.PI, 0, 0);
+        let height = this.tileLift[i]! + this.tileHop[i]! * 0.35;
+        const shrink = falling > 0 ? 1 - falling / 2.2 : 1;
+        if (falling > 0) {
+          height -= falling * falling * 3.2;
+          spin.set(falling * (1 + (i % 5) * 0.4), falling * (i % 3), falling * (1.5 - (i % 4)));
+        }
+        matrix
+          .makeTranslation(x * shrink, height - 0.15, z * shrink)
+          .multiply(matrixTurn.makeRotationFromEuler(spin))
+          .scale(tempScale.setScalar(shrink))
+          .multiply(tileMiddle);
+      }
       this.tiles.setMatrixAt(i, matrix);
+      base.multiplyScalar(1 - this.dim * 0.85);
+      glow.multiplyScalar(1 - this.dim * 0.7);
       this.tiles.setColorAt(i, base);
       this.tileGlow.setXYZ(i, glow.r, glow.g, glow.b);
     }
@@ -966,7 +1212,8 @@ export class SpectacleScene {
   }
 
   private liftAt(square: string) {
-    return this.tileLift[rankOf(square) * 8 + fileOf(square)]!;
+    const i = rankOf(square) * 8 + fileOf(square);
+    return this.tileLift[i]! + this.tileHop[i]!;
   }
 
   private movePieces(dt: number) {
@@ -1024,6 +1271,32 @@ export class SpectacleScene {
     }
   }
 
+  /** Something passes by every so often: storms over the fire, comets elsewhere. */
+  private wonders(dt: number) {
+    this.comets = this.comets.filter((comet) => {
+      comet.life -= dt;
+      comet.at.addScaledVector(comet.velocity, dt);
+      this.bursts.spawn(7, { seconds: 1.8, size: 1.3 }, (_, position, velocity, color) => {
+        position.copy(comet.at).addScaledVector(comet.velocity, -Math.random() * dt);
+        velocity.copy(comet.velocity).multiplyScalar(0.12).add(tempAt.randomDirection().multiplyScalar(0.7));
+        color.copy(comet.color).lerp(WHITE, Math.random() * 0.6).multiplyScalar(0.6);
+      });
+      return comet.life > 0;
+    });
+    if (this.options.calm || this.time < this.nextWonder) return;
+    this.nextWonder = this.time + (2.5 + Math.random() * 6) * (this.zone > 0.5 ? 0.35 : 1);
+    const angle = Math.random() * Math.PI * 2;
+    if (this.world.formation === 2) {
+      const at = new THREE.Vector3(Math.cos(angle) * 15, 7, Math.sin(angle) * 15);
+      this.bolts.lightning(at, new THREE.Vector3(at.x * 0.85, -11, at.z * 0.85), this.glow(Math.random() < 0.5 ? 0 : 1), 0.07, 0.6);
+      this.music.thunder();
+    } else {
+      const from = new THREE.Vector3(Math.cos(angle) * 26, -1 - Math.random() * 6, Math.sin(angle) * 26);
+      const bend = new THREE.Vector3((Math.random() - 0.5) * 22, -7, (Math.random() - 0.5) * 22);
+      this.comets.push({ at: from, velocity: bend.sub(from).multiplyScalar(0.62), life: 3, color: this.glow(Math.random() < 0.5 ? 0 : 1) });
+    }
+  }
+
   private trail(at: THREE.Vector3, amount: number, color: THREE.Color) {
     const count = Math.floor(amount) + (Math.random() < amount % 1 ? 1 : 0);
     if (!count) return;
@@ -1043,10 +1316,23 @@ export class SpectacleScene {
       lamp.color.lerp(i ? b : a, slow);
       lamp.intensity = 34 + beat * 18 + this.energy * 26;
     });
-    this.looks.white.rim.value.lerp(b, slow);
-    this.looks.black.rim.value.lerp(a, slow);
-    this.looks.white.pulse.value = beat * 0.15 * this.energy;
-    this.looks.black.pulse.value = 0.2 + beat * 0.35;
+    const [white, black] = [this.looks.white.uniforms, this.looks.black.uniforms];
+    white.uRim.value.lerp(b, slow);
+    black.uRim.value.lerp(a, slow);
+    white.uPulse.value = beat * 0.15 * this.energy;
+    black.uPulse.value = 0.2 + beat * 0.35 + this.zone * 0.25;
+    for (const look of [white, black]) {
+      look.uVein.value.lerp(a, slow);
+      look.uFlow.value += dt * (1 + this.energy);
+      look.uStyleMix.value = Math.min(1, look.uStyleMix.value + dt / 1.8);
+    }
+
+    this.debris.update(dt);
+    this.bolts.update(dt);
+    this.skyline.update(dt, this.music.listen(), a, b, 0.4 + this.energy * 0.6, this.time);
+    this.hyperspace.update(dt, this.zone, a, b);
+    this.ambient.swallow(this.hole.update(dt, a));
+    this.wonders(dt);
     this.edge.material.color.copy(a).multiplyScalar(0.9 + beat * 0.7 + this.energy * 0.6);
 
     for (const ring of this.rings) {
@@ -1091,12 +1377,22 @@ export class SpectacleScene {
     u.uFlash!.value = this.flash;
     u.uAberration!.value = this.options.calm ? 0 : 0.0025 + this.punch * 0.008;
     u.uTime!.value = this.time;
+    u.uRays!.value = this.options.calm || this.quality < 1 ? 0 : (0.12 + this.zone * 0.45) * (1 - this.dim * 0.7);
+    const heart = tempAt.set(0, 0, 0).project(this.camera);
+    (u.uRaysFrom!.value as THREE.Vector2).set(heart.x / 2 + 0.5, heart.y / 2 + 0.5);
     this.bloom.strength = 0.42 + this.energy * 0.16 + beat * 0.06 + this.punch * 0.12;
   }
 }
 
 const matrix = new THREE.Matrix4();
-const tint = { a: new THREE.Color(), b: new THREE.Color(), c: new THREE.Color(), d: new THREE.Color() };
+const matrixTurn = new THREE.Matrix4();
+const tileMiddle = new THREE.Matrix4().makeTranslation(0, 0.15, 0);
+const spin = new THREE.Euler();
+const tempScale = new THREE.Vector3();
+const tempLook = new THREE.Vector3();
+const tempAt = new THREE.Vector3();
+const [ta, tb, tc, td, te, tf] = Array.from({ length: 6 }, () => new THREE.Color()) as THREE.Color[];
+const tint = { a: ta!, b: tb!, c: tc!, d: td!, e: te!, f: tf! };
 
 class Glow extends THREE.Color {
   addScaled(color: THREE.Color, amount: number) {

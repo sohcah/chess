@@ -4,6 +4,8 @@ import type { World } from "./worlds";
 const BPM = 104;
 const STEP = 60 / BPM / 4; // a sixteenth note
 const LOOKAHEAD = 0.12;
+/** Sixteenth notes the lead plays on, and which chord note it plays. */
+const MELODY: Record<number, number> = { 0: 3, 3: 2, 6: 3, 8: 1, 11: 2, 14: 0 };
 const midi = (note: number) => 440 * 2 ** ((note - 69) / 12);
 
 /**
@@ -17,6 +19,12 @@ export class Music {
   private mix = this.context.createGain();
   private muffle = this.context.createBiquadFilter();
   private echo = this.context.createGain();
+  private pump = this.context.createGain();
+  private bells = this.context.createGain();
+  private analyser = this.context.createAnalyser();
+  /** How loud each band is right now, bass first. */
+  readonly spectrum = new Uint8Array(128);
+  private zone = false;
   private noise: AudioBuffer;
   private timer: ReturnType<typeof setInterval>;
   private step = 0;
@@ -46,6 +54,24 @@ export class Music {
     this.muffle.type = "lowpass";
     this.muffle.frequency.value = 16_000;
     this.echo.gain.value = 0.4;
+    this.pump.connect(this.mix);
+    this.bells.connect(this.mix);
+    // Notes bounce from side to side.
+    const left = context.createDelay(1);
+    const right = context.createDelay(1);
+    const feedback = context.createGain();
+    const wide = [context.createStereoPanner(), context.createStereoPanner()] as const;
+    left.delayTime.value = STEP * 3;
+    right.delayTime.value = STEP * 3;
+    feedback.gain.value = 0.34;
+    wide[0].pan.value = -0.8;
+    wide[1].pan.value = 0.8;
+    this.bells.connect(feedback).connect(left).connect(right).connect(feedback);
+    left.connect(wide[0]).connect(this.mix);
+    right.connect(wide[1]).connect(this.mix);
+    this.analyser.fftSize = 512;
+    this.analyser.smoothingTimeConstant = 0.72;
+    this.muffle.connect(this.analyser);
     this.mix.connect(this.muffle);
     this.muffle.connect(limiter);
     this.muffle.connect(this.echo).connect(reverb).connect(limiter);
@@ -68,6 +94,31 @@ export class Music {
   }
   setEnergy(energy: number) {
     this.energy = energy;
+  }
+
+  setZone(zone: boolean) {
+    if (zone && !this.zone) {
+      const at = this.soon;
+      this.kick(at, 1);
+      this.hiss(at, 2.4, 0.16, 6000);
+      for (let i = 0; i < 20; i++) this.bell(this.note(i), at + i * STEP * 0.5, 0.05);
+      this.choir(at, STEP * 32, 0.05);
+    }
+    this.zone = zone;
+  }
+
+  listen() {
+    this.analyser.getByteFrequencyData(this.spectrum as Uint8Array<ArrayBuffer>);
+    return this.spectrum;
+  }
+
+  /** Dips the music for a moment, to go with slow motion. */
+  hush(seconds: number) {
+    const now = this.context.currentTime;
+    const { frequency } = this.muffle;
+    frequency.cancelScheduledValues(now);
+    frequency.setValueAtTime(700, now + 0.02);
+    frequency.exponentialRampToValueAtTime(16_000, now + seconds);
   }
 
   /** 1 on the beat, falling to 0 before the next. */
@@ -108,6 +159,8 @@ export class Music {
       this.tone(midi(root - 12 + chord[0]!), at, STEP * 31, 0.16, "sine", { attack: 0.08 });
     }
     if (step % 8 === 0) this.kick(at, 0.28 + e * 0.35);
+    if (this.zone && step % 32 === 0) this.choir(at, STEP * 33, 0.036);
+    if (this.zone && step % 16 in MELODY) this.lead(at, chord, step);
     if (e > 0.2 && step % 8 === 4) this.kick(at, 0.2 + e * 0.35);
     if (e > 0.12 && step % 4 === 2) this.hiss(at, 0.05, 0.03 + e * 0.05, 8000);
     if (e > 0.6 && step % 2 === 1) this.hiss(at, 0.03, 0.025, 10_000);
@@ -121,6 +174,65 @@ export class Music {
       const note = chord[(step / density) % chord.length]! + ((step >> 3) % 2 ? 24 : 12);
       this.tone(midi(root + 12 + note), at, 0.3, 0.018 + e * 0.022, "triangle", { attack: 0.004 });
     }
+  }
+
+  /** A wordless "ahh": detuned voices through the resonances of an open mouth. */
+  private choir(at: number, seconds: number, gain: number) {
+    for (const [i, note] of this.chord().entries()) {
+      for (const formant of [730, 1090, 2440]) {
+        this.tone(midi(this.world.root + 24 + note), at + i * 0.04, seconds, gain * (formant > 2000 ? 0.3 : 1), "sawtooth", {
+          attack: 0.5,
+          cutoff: formant,
+          spread: 11,
+          voice: true,
+        });
+      }
+    }
+  }
+
+  private lead(at: number, chord: number[], step: number) {
+    const note = chord[MELODY[step % 16]!]! + (step % 64 > 40 ? 36 : 24);
+    this.tone(midi(this.world.root + note), at, STEP * 3.4, 0.035, "square", { attack: 0.01, cutoff: 2600, spread: 5 });
+    this.bell(midi(this.world.root + note), at, 0.03);
+  }
+
+  /** Each kind of piece sounds different as it moves. */
+  signature(role: string) {
+    const now = this.context.currentTime;
+    if (role === "q") {
+      this.sweep(now, 1900, 180, 0.42, 0.1, "sawtooth");
+      this.sweep(now, 2400, 240, 0.42, 0.06, "square");
+    } else if (role === "b") {
+      for (let i = 0; i < 5; i++) this.hiss(now + i * 0.035 + Math.random() * 0.02, 0.07, 0.16, 3500 + Math.random() * 4000);
+    } else if (role === "r") {
+      this.sweep(now, 50, 95, 0.4, 0.35, "triangle");
+      this.hiss(now, 0.4, 0.14, 240);
+    } else if (role === "n") this.sweep(now, 260, 900, 0.3, 0.07, "sine");
+    else if (role === "k") for (let i = 0; i < 4; i++) this.bell(this.note(i * 2), now + i * 0.05, 0.06);
+  }
+  thunder() {
+    const at = this.context.currentTime + 0.12;
+    this.hiss(at, 0.12, 0.12, 2800);
+    this.hiss(at + 0.05, 1.9, 0.2, 130);
+  }
+  collapse() {
+    const now = this.context.currentTime;
+    this.sweep(now, 220, 24, 3.4, 0.4, "sine");
+    this.sweep(now, 333, 30, 3.4, 0.09, "sawtooth");
+    this.hiss(now, 3.2, 0.18, 300);
+  }
+
+  private sweep(at: number, from: number, to: number, seconds: number, gain: number, type: OscillatorType) {
+    const oscillator = this.context.createOscillator();
+    const envelope = this.context.createGain();
+    oscillator.type = type;
+    oscillator.frequency.setValueAtTime(from, at);
+    oscillator.frequency.exponentialRampToValueAtTime(to, at + seconds);
+    envelope.gain.setValueAtTime(gain, at);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+    oscillator.connect(envelope).connect(this.mix);
+    oscillator.start(at);
+    oscillator.stop(at + seconds + 0.02);
   }
 
   private get soon() {
@@ -178,9 +290,11 @@ export class Music {
   }
 
   private bell(frequency: number, at: number, gain: number) {
-    this.tone(frequency, at, 1.3, gain, "sine", { attack: 0.003 });
-    this.tone(frequency * 2.01, at, 0.6, gain * 0.35, "sine", { attack: 0.002 });
-    this.tone(frequency * 3.98, at, 0.2, gain * 0.14, "sine", { attack: 0.001 });
+    // Long streaks climb a long way; anything higher than this is shrill.
+    while (frequency > 2400) frequency /= 2;
+    this.tone(frequency, at, 1.3, gain, "sine", { attack: 0.003, bell: true });
+    this.tone(frequency * 2.01, at, 0.6, gain * 0.35, "sine", { attack: 0.002, bell: true });
+    this.tone(frequency * 3.98, at, 0.2, gain * 0.14, "sine", { attack: 0.001, bell: true });
   }
 
   private tone(
@@ -189,7 +303,7 @@ export class Music {
     seconds: number,
     gain: number,
     type: OscillatorType,
-    { attack = 0.01, cutoff = 0, spread = 0 } = {},
+    { attack = 0.01, cutoff = 0, spread = 0, voice = false, bell = false } = {},
   ) {
     const envelope = this.context.createGain();
     envelope.gain.setValueAtTime(0.0001, at);
@@ -198,12 +312,14 @@ export class Music {
     let output: AudioNode = envelope;
     if (cutoff) {
       const filter = this.context.createBiquadFilter();
-      filter.type = "lowpass";
+      filter.type = voice ? "bandpass" : "lowpass";
+      if (voice) filter.Q.value = 7;
       filter.frequency.value = cutoff;
       filter.connect(envelope);
       output = filter;
     }
-    envelope.connect(this.mix);
+    // Long notes duck under the kick drum.
+    envelope.connect(bell ? this.bells : seconds > 1 ? this.pump : this.mix);
     for (const cents of spread ? [-spread, spread] : [0]) {
       const oscillator = this.context.createOscillator();
       oscillator.type = type;
@@ -225,6 +341,9 @@ export class Music {
     oscillator.connect(envelope).connect(this.mix);
     oscillator.start(at);
     oscillator.stop(at + 0.4);
+    const { gain: duck } = this.pump;
+    duck.setValueAtTime(1 - Math.min(0.6, gain), at);
+    duck.linearRampToValueAtTime(1, at + 0.26);
   }
 
   private hiss(at: number, seconds: number, gain: number, frequency: number) {
