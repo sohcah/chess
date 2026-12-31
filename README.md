@@ -20,6 +20,7 @@ yarn deploy   # build, test and publish to Cloudflare Workers
 - **Practising an opening:** until the chosen opening is reached, the right moves are the ones that lead to it, in any known move order, and the opponent plays along. After that Stockfish takes over.
 - **Opponent, best moves:** an even pick from Stockfish's top N, leaving out any more than 1.5 pawns worse than the best.
 - **Opponent, commonest moves:** a pick from the N commonest replies, weighted by how often each is played. Positions too rare for the data use Stockfish instead.
+- **Evaluation bar:** Stockfish's score, sized with Lichess's winning-chances formula. It updates on each of your turns, and after your moves once Stockfish is marking them.
 
 ## Data
 

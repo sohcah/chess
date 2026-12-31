@@ -9,7 +9,8 @@ export type Analyse = (fen: string, count: number) => Promise<Line[]>;
 
 const DEPTH = 16;
 const MAX_MS = 1500;
-const MATE = 100_000;
+/** Scores near this mean checkmate in (MATE - score) moves. */
+export const MATE = 100_000;
 
 /** Reads one UCI "info" line, or returns null when it carries no exact score. */
 export function parseInfo(text: string): { rank: number; line: Line } | null {

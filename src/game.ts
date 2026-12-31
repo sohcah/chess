@@ -1,5 +1,5 @@
 import { Chess, type Move } from "chess.js";
-import type { Analyse, Line } from "./engine";
+import { MATE, type Analyse, type Line } from "./engine";
 import { epdOf, openingAt, routeTo, type Route } from "./openings";
 import type { CommonMoves } from "./popularity";
 import type { Settings } from "./settings";
@@ -20,6 +20,8 @@ export interface GameState {
   side: "white" | "black";
   fen: string;
   lastMove: string | null;
+  /** Who is ahead, in centipawns: positive for White. Null until first known. */
+  evaluation: number | null;
   phase: "opponent" | "you" | "checking" | "over" | "error";
   lives: number;
   score: number;
@@ -74,6 +76,7 @@ export class Game {
       side,
       fen: this.chess.fen(),
       lastMove: null,
+      evaluation: null,
       phase: side === "white" ? "you" : "opponent",
       lives: settings.lives,
       score: 0,
@@ -121,6 +124,7 @@ export class Game {
         // A move that had to be shown doesn't score.
         this.update({ score: this.state.score + (this.state.answer ? 0 : 1), feedback: verdict.feedback });
         this.commit(uci);
+        if (verdict.score !== undefined) this.evaluate(verdict.score, move.color);
         // Guarded on its own, so retrying a failed reply can't replay this move.
         await this.guard(() => this.nextTurn());
       } else {
@@ -140,11 +144,12 @@ export class Game {
     if (this.route && onCourse && !this.state.target?.complete) {
       const answer = this.commonest(before, [...onCourse]);
       if (onCourse.has(move.lan)) {
-        return { right: true, answer, feedback: { tone: "good", title: `${move.san} is right` } as Feedback };
+        return { right: true, answer, score: undefined, feedback: { tone: "good", title: `${move.san} is right` } as Feedback };
       }
       return {
         right: false,
         answer,
+        score: undefined,
         feedback: {
           tone: "bad",
           title: `Not ${move.san}`,
@@ -156,10 +161,12 @@ export class Game {
     const lines = await this.deps.analyse(before, this.lineCount);
     const best = lines[0];
     if (!best) throw new Error("Stockfish returned no moves");
-    const loss = Math.max(0, best.score - (await this.scoreOf(move, after, lines)));
+    const score = await this.scoreOf(move, after, lines);
+    const loss = Math.max(0, best.score - score);
     const verdict = (right: boolean, title: string, detail?: string) => ({
       right,
       answer: best.uci,
+      score,
       feedback: { tone: right ? "good" : "bad", title, detail } as Feedback,
     });
     if (move.lan === best.uci) return verdict(true, `${move.san} is the best move`);
@@ -182,7 +189,7 @@ export class Game {
     const listed = lines.find((l) => l.uci === move.lan);
     if (listed) return listed.score;
     const position = new Chess(after);
-    if (position.isCheckmate()) return Infinity;
+    if (position.isCheckmate()) return MATE;
     if (position.isDraw()) return 0;
     const replies = await this.deps.analyse(after, this.lineCount);
     return -(replies[0]?.score ?? 0);
@@ -212,6 +219,8 @@ export class Game {
     if (this.chess.isGameOver()) {
       const yourTurn = this.chess.turn() === this.state.side[0];
       const result = !this.chess.isCheckmate() ? "Draw" : yourTurn ? "Checkmate: you lost" : "Checkmate: you won";
+      // The side to move has been checkmated, if anyone has.
+      this.evaluate(this.chess.isCheckmate() ? -MATE : 0, this.chess.turn());
       this.update({ phase: "over", result });
       return;
     }
@@ -226,10 +235,36 @@ export class Game {
     }
     this.pendingAnswer = null;
     this.update({ phase: "you", canReveal: false });
-    // Think ahead while the user does, so checking their move is quick.
-    if (!this.route || this.state.target?.complete) {
-      this.deps.analyse(this.chess.fen(), this.lineCount).catch(() => {});
-    }
+    this.think();
+  }
+
+  private thinking = false;
+
+  /**
+   * Analyses the position while the user thinks, for the evaluation bar and so
+   * checking their move is quick. Positions passed in the meantime are skipped,
+   * so fast play can't build up a queue.
+   */
+  private think() {
+    if (this.thinking || this.disposed) return;
+    this.thinking = true;
+    const fen = this.chess.fen();
+    const turn = this.chess.turn();
+    this.deps
+      .analyse(fen, this.lineCount)
+      .then(([best]) => {
+        if (best && this.chess.fen() === fen) this.evaluate(best.score, turn);
+      })
+      // The bar is optional; checking a move reports engine trouble itself.
+      .catch(() => {})
+      .finally(() => {
+        this.thinking = false;
+        if (this.chess.fen() !== fen && this.state.phase === "you") this.think();
+      });
+  }
+
+  private evaluate(score: number, side: "w" | "b") {
+    this.update({ evaluation: side === "w" ? score : -score });
   }
 
   private async chooseReply(): Promise<string> {

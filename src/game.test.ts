@@ -1,6 +1,7 @@
 import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
-import { parseInfo, type Analyse } from "./engine";
+import { MATE, parseInfo, type Analyse } from "./engine";
+import { labelFor, whiteShare } from "./EvaluationBar";
 import { Game } from "./game";
 import { families, openings, routeTo, variationsOf } from "./openings";
 import type { CommonMoves } from "./popularity";
@@ -183,4 +184,35 @@ it("reads engine output", () => {
   });
   expect(parseInfo("info depth 9 multipv 1 score mate -2 nodes 1 pv a1a2")?.line.score).toBe(-99998);
   expect(parseInfo("info depth 9 multipv 1 score cp 5 lowerbound nodes 1 pv a1a2")).toBeNull();
+});
+
+describe("evaluation bar", () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+  it("scores from White's side, whichever colour is to move", async () => {
+    const ahead: Analyse = async (fen, count) => (await engine()(fen, count)).map((l) => ({ ...l, score: 80 }));
+    const white = setup({ side: "white" }, ahead).game;
+    await white.start();
+    await settle();
+    expect(white.state.evaluation).toBe(80);
+    const black = setup({ side: "black" }, ahead).game;
+    await black.start();
+    await settle();
+    expect(black.state.evaluation).toBe(-80);
+  });
+
+  it("works while heading for a chosen opening", async () => {
+    const { game, play } = setup({ openings: ["Ruy Lopez"] }, engine({ Nf3: 40 }));
+    await game.start();
+    await play("e4");
+    await settle();
+    expect(game.state.evaluation).toBe(40);
+  });
+
+  it("labels and sizes the bar", () => {
+    expect([0, 34, -120, MATE - 3, MATE, -MATE].map(labelFor)).toEqual(["0.0", "+0.3", "−1.2", "M3", "1-0", "0-1"]);
+    expect(whiteShare(0)).toBe(50);
+    expect(whiteShare(200)).toBeGreaterThan(60);
+    expect(whiteShare(-MATE)).toBe(0);
+  });
 });

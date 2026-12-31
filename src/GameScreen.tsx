@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Board } from "./Board";
+import { EvaluationBar } from "./EvaluationBar";
 import type { Game, GameState } from "./game";
 
 interface Props {
@@ -14,15 +15,18 @@ export function GameScreen({ game, onAgain, onLeave }: Props) {
 
   return (
     <main className="game">
-      <Board
-        fen={state.fen}
-        side={state.side}
-        lastMove={state.lastMove}
-        canMove={state.phase === "you"}
-        wrongMove={state.wrongMove}
-        answer={state.answer}
-        onMove={game.play}
-      />
+      <div className="table">
+        <EvaluationBar evaluation={state.evaluation} side={state.side} />
+        <Board
+          fen={state.fen}
+          side={state.side}
+          lastMove={state.lastMove}
+          canMove={state.phase === "you"}
+          wrongMove={state.wrongMove}
+          answer={state.answer}
+          onMove={game.play}
+        />
+      </div>
 
       <div className="panel">
         <div className="tally">
