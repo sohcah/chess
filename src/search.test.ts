@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { allNames, families, routeTo, variationsOf } from "./openings";
+import { allNames, families, variationsOf } from "./openings";
 import { search } from "./search";
 
 it("keeps an opening's variations under it", () => {
@@ -37,5 +37,4 @@ it("knows every variation the list offers, so a ticked one is remembered", () =>
   const known = new Set(allNames.map((c) => c.name));
   const offered = families.flatMap((f) => variationsOf(f.name));
   expect(offered.filter((v) => !known.has(v.name))).toEqual([]);
-  expect(offered.every((v) => routeTo(v.name).goals.size > 0)).toBe(true);
 });

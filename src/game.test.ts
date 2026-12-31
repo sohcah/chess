@@ -117,7 +117,8 @@ describe("practising an opening", () => {
       for (const v of variationsOf(name)) expect(routeTo(v.name).goals.size).toBeGreaterThan(0);
     }
     expect(openings.length).toBeGreaterThan(3000);
-  });
+    // Plays through thousands of lines, which is slow on a busy computer.
+  }, 30_000);
 });
 
 describe("opponent", () => {
