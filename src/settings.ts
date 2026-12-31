@@ -10,6 +10,9 @@ export interface Settings {
   generous: boolean;
   /** Openings to practise; one is drawn for each game. Empty means anything goes. */
   openings: string[];
+  visuals: "classic" | "spectacular";
+  /** Music and effects, in spectacular mode only. */
+  sound: boolean;
 }
 
 export const LIMITS = { lives: [1, 10], bestCount: [1, 10], commonCount: [1, 10] } as const;
@@ -22,6 +25,8 @@ export const defaults: Settings = {
   commonCount: 5,
   generous: true,
   openings: [],
+  visuals: "classic",
+  sound: true,
 };
 
 const KEY = "chess-openings-settings";

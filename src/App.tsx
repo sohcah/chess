@@ -37,6 +37,6 @@ export function App() {
     setGame(null);
   };
 
-  if (game) return <GameScreen game={game} onAgain={play} onLeave={leave} />;
+  if (game) return <GameScreen game={game} settings={settings} onChange={change} onAgain={play} onLeave={leave} />;
   return <SetupScreen settings={settings} onChange={change} onPlay={play} failed={failed} />;
 }

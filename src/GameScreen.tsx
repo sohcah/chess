@@ -2,30 +2,55 @@ import { useEffect, useRef, useSyncExternalStore } from "react";
 import { Board } from "./Board";
 import { EvaluationBar } from "./EvaluationBar";
 import type { Game, GameState } from "./game";
+import type { Settings } from "./settings";
+import { SpectacleOrClassic } from "./SpectacleOrClassic";
 
 interface Props {
   game: Game;
+  settings: Settings;
+  onChange: (settings: Settings) => void;
   onAgain: () => void;
   onLeave: () => void;
 }
 
-export function GameScreen({ game, onAgain, onLeave }: Props) {
+export function GameScreen({ game, settings, onChange, onAgain, onLeave }: Props) {
   const state = useSyncExternalStore(game.subscribe, game.getState);
   const opening = state.reached.at(-1);
+  const actions = useRef<HTMLDivElement>(null);
+  const over = state.phase === "over";
+  useEffect(() => {
+    // On small screens the result can push "Play again" off the bottom.
+    if (over) actions.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [over]);
+  const spectacular = settings.visuals === "spectacular";
+  const classic = (
+    <Board
+      fen={state.fen}
+      side={state.side}
+      lastMove={state.lastMove}
+      canMove={state.phase === "you"}
+      wrongMove={state.wrongMove}
+      answer={state.answer}
+      onMove={game.play}
+    />
+  );
 
   return (
-    <main className="game">
+    <main className={spectacular ? "game spectacular" : "game"}>
       <div className="table">
         <EvaluationBar evaluation={state.evaluation} side={state.side} />
-        <Board
-          fen={state.fen}
-          side={state.side}
-          lastMove={state.lastMove}
-          canMove={state.phase === "you"}
-          wrongMove={state.wrongMove}
-          answer={state.answer}
-          onMove={game.play}
-        />
+        {spectacular ? (
+          // Keyed by game, so playing again starts the show afresh.
+          <SpectacleOrClassic
+            key={game.id}
+            state={state}
+            onMove={game.play}
+            sound={settings.sound}
+            fallback={classic}
+          />
+        ) : (
+          classic
+        )}
       </div>
 
       <div className="panel">
@@ -53,8 +78,8 @@ export function GameScreen({ game, onAgain, onLeave }: Props) {
 
         <Status state={state} />
 
-        <div className="actions">
-          {state.phase === "over" ? (
+        <div className="actions" ref={actions}>
+          {over ? (
             <button className="primary" onClick={onAgain}>
               Play again
             </button>
@@ -67,6 +92,15 @@ export function GameScreen({ game, onAgain, onLeave }: Props) {
           )}
           <button onClick={onLeave}>{state.phase === "over" ? "Change settings" : "End game"}</button>
         </div>
+
+        {spectacular && (
+          <div className="actions">
+            <button onClick={() => onChange({ ...settings, sound: !settings.sound })}>
+              {settings.sound ? "Turn sound off" : "Turn sound on"}
+            </button>
+            <button onClick={() => onChange({ ...settings, visuals: "classic" })}>Classic view</button>
+          </div>
+        )}
 
         {state.phase === "over" && state.mistakes.length > 0 && <Review state={state} />}
         <Moves state={state} />
@@ -141,7 +175,7 @@ function Moves({ state }: { state: GameState }) {
 
   const names = new Map(reached.map((r) => [r.ply, r.name]));
   return (
-    <section>
+    <section className="move-list">
       <h2>Moves</h2>
       <ol className="moves" ref={list}>
         {Array.from({ length: Math.ceil(history.length / 2) }, (_, i) => {

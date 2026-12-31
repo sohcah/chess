@@ -72,6 +72,19 @@ export function SetupScreen({ settings, onChange, onPlay, failed }: Props) {
               : "A move that’s nearly as good still costs a life, but you’re told it was close."
           }
         />
+        <Choice
+          label="Visuals"
+          value={settings.visuals}
+          onChange={(visuals) => set({ visuals })}
+          options={[
+            ["classic", "Classic"],
+            ["spectacular", "Spectacular"],
+          ]}
+          hint={
+            settings.visuals === "spectacular" &&
+            "3D with particles, flashing effects and music. It needs a fairly quick computer or phone."
+          }
+        />
         <div className="play">
           <button className="primary" onClick={onPlay}>
             Play

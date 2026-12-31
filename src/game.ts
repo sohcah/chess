@@ -54,7 +54,10 @@ const LEVEL = 10;
 /** Centipawns behind the best move that is still "really close". */
 const CLOSE = 30;
 
+let games = 0;
+
 export class Game {
+  readonly id = ++games;
   state: GameState;
   private chess = new Chess();
   private route: Route | null = null;

@@ -318,6 +318,8 @@ input[type="checkbox"] {
 }
 .board-frame {
   position: relative;
+  /* Always square: never squeezed or stretched to match what's beside it. */
+  flex: none;
   width: var(--board);
   aspect-ratio: 1;
 }
@@ -434,13 +436,31 @@ input[type="checkbox"] {
 
 @media (min-width: 860px) {
   .game {
-    --board: min(100vw - 26rem, 100dvh - 3rem);
+    /* What's left beside the panel, evaluation bar, gaps and padding. */
+    --board: min(100vw - 25rem - 30px, 100dvh - 3rem);
     grid-template-columns: auto 20rem;
     gap: 1.5rem;
     padding: 1.5rem;
   }
+  /* The panel scrolls inside the screen, so the page and the board stay put. */
   .panel {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100dvh - 3rem);
     padding: 0;
+    overflow-y: auto;
+  }
+  .panel > * {
+    flex: none;
+  }
+  .panel > .move-list {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 9rem;
+  }
+  .move-list .moves {
+    max-height: none;
   }
 }
 
@@ -541,6 +561,7 @@ cg-board square.check {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
+  width: var(--board);
 }
 .evaluation {
   position: relative;
@@ -577,9 +598,17 @@ cg-board square.check {
 .evaluation.black .white-ahead {
   justify-content: flex-end;
 }
+/* Upright tablets: leave room under the board for the result and buttons. */
+@media (min-width: 600px) and (max-width: 859px) and (min-height: 800px) {
+  .game {
+    --board: min(100vw, 100svh - 24rem);
+  }
+}
 @media (min-width: 860px) {
   .table {
     flex-direction: row;
+    align-self: start;
+    width: auto;
   }
   .evaluation {
     width: 30px;

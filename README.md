@@ -22,6 +22,10 @@ yarn deploy   # build, test and publish to Cloudflare Workers
 - **Opponent, commonest moves:** a pick from the N commonest replies, weighted by how often each is played. Positions too rare for the data use Stockfish instead.
 - **Evaluation bar:** Stockfish's score, sized with Lichess's winning-chances formula. It updates on each of your turns, and after your moves once Stockfish is marking them.
 
+## Spectacular mode
+
+An optional 3D board in `src/spectacle/`, built with three.js and loaded only when it's switched on. Everything in it, including the pieces, creatures and music, is generated in code, so there are no asset files. The world depends on the first letter of the opening's ECO code (`worlds.ts`). It lowers its own detail on slow machines, calms down when the device asks for reduced motion, and falls back to the classic board where WebGL isn't available.
+
 ## Data
 
 Both files are generated and checked in, from CC0 sources:

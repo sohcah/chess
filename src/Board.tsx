@@ -3,7 +3,8 @@ import type { Api } from "@lichess-org/chessground/api";
 import type { DrawShape } from "@lichess-org/chessground/draw";
 import type { Key } from "@lichess-org/chessground/types";
 import { Chess } from "chess.js";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
+import { usePromotion } from "./Promotion";
 
 interface Props {
   fen: string;
@@ -17,17 +18,12 @@ interface Props {
 
 const squares = (uci: string) => [uci.slice(0, 2), uci.slice(2, 4)] as [Key, Key];
 
-const PROMOTIONS = [
-  ["q", "Queen"],
-  ["r", "Rook"],
-  ["b", "Bishop"],
-  ["n", "Knight"],
-] as const;
-
 export function Board({ fen, side, lastMove, canMove, wrongMove, answer, onMove }: Props) {
   const element = useRef<HTMLDivElement>(null);
   const board = useRef<Api>(null);
-  const [promoting, setPromoting] = useState<{ fen: string; move: string } | null>(null);
+  const { submit, dialog } = usePromotion(fen, onMove);
+  const submitLatest = useRef(submit);
+  submitLatest.current = submit;
 
   useEffect(() => {
     const api = Chessground(element.current!, {
@@ -69,36 +65,17 @@ export function Board({ fen, side, lastMove, canMove, wrongMove, answer, onMove 
         color: canMove ? side : undefined,
         dests: canMove ? dests : new Map(),
         events: {
-          after: (from, to) => {
-            const move = from + to;
-            if (legal.some((m) => m.promotion && m.lan.startsWith(move))) setPromoting({ fen, move });
-            else onMove(move);
-          },
+          after: (from, to) => submitLatest.current(from + to),
         },
       },
       drawable: { autoShapes: shapes },
     });
-  }, [fen, side, lastMove, canMove, wrongMove, answer, onMove]);
+  }, [fen, side, lastMove, canMove, wrongMove, answer]);
 
   return (
     <div className="board-frame">
       <div ref={element} className="board" />
-      {promoting?.fen === fen && (
-        <div className="promotion" role="dialog" aria-label="Promote to">
-          <p>Promote to</p>
-          {PROMOTIONS.map(([piece, name]) => (
-            <button
-              key={piece}
-              onClick={() => {
-                setPromoting(null);
-                onMove(promoting.move + piece);
-              }}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
+      {dialog}
     </div>
   );
 }
