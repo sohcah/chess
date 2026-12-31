@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { unlockAudio } from "./audio";
 import { createEngine } from "./engine";
 import { Game } from "./game";
 import { GameScreen } from "./GameScreen";
@@ -20,6 +21,8 @@ export function App() {
   };
 
   const play = async () => {
+    // Has to come first, while the browser still counts this as the user's tap.
+    if (settings.visuals === "spectacular" && settings.sound) unlockAudio();
     try {
       const next = new Game(settings, { analyse, commonMoves: await commonMoves, pauseMs: 500 });
       game?.dispose();

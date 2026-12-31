@@ -1,3 +1,4 @@
+import { audioContext, holdAudio, unlockAudio } from "../audio";
 import type { World } from "./worlds";
 
 const BPM = 104;
@@ -10,7 +11,8 @@ const midi = (note: number) => 440 * 2 ** ((note - 69) / 12);
  * the next sixteenth note so that playing chess plays along.
  */
 export class Music {
-  private context = new AudioContext();
+  private context = audioContext();
+  private release = holdAudio();
   private master = this.context.createGain();
   private mix = this.context.createGain();
   private muffle = this.context.createBiquadFilter();
@@ -52,14 +54,14 @@ export class Music {
 
     this.timer = setInterval(this.schedule, 30);
     document.addEventListener("visibilitychange", this.onVisibility);
-    void context.resume();
+    unlockAudio();
   }
 
-  private onVisibility = () => void (document.hidden ? this.context.suspend() : this.context.resume());
+  private onVisibility = () => void (document.hidden ? this.context.suspend() : unlockAudio());
 
   setOn(on: boolean) {
     this.master.gain.setTargetAtTime(on ? 0.85 : 0, this.context.currentTime, 0.05);
-    if (on) void this.context.resume();
+    if (on) unlockAudio();
   }
   setWorld(world: World) {
     this.world = world;
@@ -77,7 +79,10 @@ export class Music {
   dispose() {
     clearInterval(this.timer);
     document.removeEventListener("visibilitychange", this.onVisibility);
-    void this.context.close();
+    // Let the last notes go quietly rather than clicking off.
+    this.master.gain.setTargetAtTime(0, this.context.currentTime, 0.03);
+    setTimeout(() => this.master.disconnect(), 300);
+    this.release();
   }
 
   private schedule = () => {
