@@ -54,6 +54,8 @@ const LEVEL = 10;
 /** Centipawns behind the best move that is still "really close". */
 const CLOSE = 30;
 
+export const ENDED = "Game ended";
+
 let games = 0;
 
 export class Game {
@@ -70,7 +72,10 @@ export class Game {
   constructor(
     private settings: Settings,
     private deps: Deps,
+    /** Position -> the opponent's reply there, for playing an earlier game again. */
+    private replies: Map<string, string> = new Map(),
   ) {
+    this.replies = new Map(replies);
     this.random = deps.random ?? Math.random;
     this.lineCount = Math.max(3, settings.bestCount);
     const side = settings.side === "random" ? (this.random() < 0.5 ? "white" : "black") : settings.side;
@@ -100,6 +105,17 @@ export class Game {
     return () => void this.listeners.delete(listener);
   };
   getState = () => this.state;
+
+  /** What a rematch needs: everything the opponent has played so far. */
+  getReplies = (): ReadonlyMap<string, string> => this.replies;
+
+  /** Stops with lives left. */
+  end = () => {
+    if (this.state.phase === "over") return;
+    this.update({ phase: "over", result: ENDED, fen: this.chess.fen(), lastMove: this.lastMove(), wrongMove: null, canReveal: false });
+    // Anything Stockfish is still working on is ignored.
+    this.dispose();
+  };
 
   start = () => this.guard(() => this.nextTurn());
   dispose = () => void (this.disposed = true);
@@ -272,6 +288,8 @@ export class Game {
 
   private async chooseReply(): Promise<string> {
     const fen = this.chess.fen();
+    const before = this.replies.get(epdOf(fen));
+    if (before) return before;
     const common = this.deps.commonMoves(fen);
     const onCourse = this.route?.moves.get(epdOf(fen));
     if (onCourse && !this.state.target?.complete) {
@@ -291,6 +309,7 @@ export class Game {
   }
 
   private commit(uci: string) {
+    if (this.chess.turn() !== this.state.side[0]) this.replies.set(epdOf(this.chess.fen()), uci);
     const move = this.chess.move(toMove(uci));
     const fen = this.chess.fen();
     const history = [...this.state.history, move.san];
@@ -344,6 +363,19 @@ export class Game {
     this.state = { ...this.state, ...changes };
     for (const listener of this.listeners) listener();
   }
+}
+
+/** The opponent's side of a game that was kept as a list of moves. */
+export function repliesIn(moves: string, side: "white" | "black") {
+  const chess = new Chess();
+  const replies = new Map<string, string>();
+  for (const san of moves.split(" ").filter(Boolean)) {
+    const before = chess.fen();
+    const theirs = chess.turn() !== side[0];
+    const move = chess.move(san);
+    if (theirs) replies.set(epdOf(before), move.lan);
+  }
+  return replies;
 }
 
 const toMove = (uci: string) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });

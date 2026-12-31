@@ -2,7 +2,7 @@ import { Chess } from "chess.js";
 import { describe, expect, it } from "vitest";
 import { MATE, parseInfo, type Analyse } from "./engine";
 import { labelFor, whiteShare } from "./EvaluationBar";
-import { Game } from "./game";
+import { ENDED, Game, repliesIn } from "./game";
 import { families, openings, routeTo, variationsOf } from "./openings";
 import type { CommonMoves } from "./popularity";
 import { defaults, type Settings } from "./settings";
@@ -215,4 +215,40 @@ describe("evaluation bar", () => {
     expect(whiteShare(200)).toBeGreaterThan(60);
     expect(whiteShare(-MATE)).toBe(0);
   });
+});
+
+describe("playing a game again", () => {
+  it("repeats the opponent's moves, then carries on as normal", async () => {
+    // The first reply an engine would give is alphabetical, so 1... c5 and 2... Nc6 have to come from the record.
+    const deps = { analyse: engine(), commonMoves: () => [], random: () => 0 };
+    const game = new Game(defaults, deps, repliesIn("e4 c5 Nf3 Nc6", "white"));
+    await game.start();
+    await game.play("e2e4");
+    await game.play("g1f3");
+    await game.play("f1b5");
+    expect(game.state.history.slice(0, 5)).toEqual(["e4", "c5", "Nf3", "Nc6", "Bb5"]);
+    expect(game.state.history).toHaveLength(6);
+    expect(game.getReplies().size).toBe(3);
+  });
+
+  it("starts with the opponent's move when you had Black", async () => {
+    const deps = { analyse: engine(), commonMoves: () => [], random: () => 0 };
+    const game = new Game({ ...defaults, side: "black" }, deps, repliesIn("d4 d5 c4", "black"));
+    await game.start();
+    await game.play("d7d5");
+    expect(game.state.history).toEqual(["d4", "d5", "c4"]);
+  });
+});
+
+it("can be ended with lives left, and ignores a move still being checked", async () => {
+  let answer = () => {};
+  const slow: Analyse = (fen, count) => new Promise((resolve) => (answer = () => resolve(engine()(fen, count))));
+  const { game } = setup({}, slow);
+  await game.start();
+  const checking = game.play("e2e4");
+  await Promise.resolve();
+  game.end();
+  answer();
+  await Promise.race([checking, new Promise((r) => setTimeout(r, 20))]);
+  expect(game.state).toMatchObject({ phase: "over", result: ENDED, lives: 3, score: 0, history: [] });
 });

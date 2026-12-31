@@ -7,7 +7,7 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import { whiteShare } from "../EvaluationBar";
-import type { GameState } from "../game";
+import { ENDED, type GameState } from "../game";
 import { Ambient } from "./ambient";
 import { Bolts } from "./bolts";
 import { Bursts } from "./bursts";
@@ -455,6 +455,7 @@ export class SpectacleScene {
       this.celebrate(14);
       return;
     }
+    if (state.result === ENDED) return;
     this.weightless = 1;
     this.setFlash(RED, 0.25);
     for (let i = 0; i < 4; i++) this.ring(new THREE.Vector3(0, 0.1, 0), 10 + i * 5, 1.6 + i * 0.5, RED);

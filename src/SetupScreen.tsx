@@ -1,36 +1,51 @@
 import { useId, type ReactNode } from "react";
+import type { AccountState } from "./account";
+import { AccountMenu } from "./AccountMenu";
 import { OpeningPicker } from "./OpeningPicker";
+import { Extremes, RecapList } from "./PracticePanel";
 import { LIMITS, type Settings } from "./settings";
+import type { Strengths } from "./strength";
 
 interface Props {
   settings: Settings;
+  user: AccountState;
+  /** Null when nobody is signed in. */
+  strengths: Strengths | null;
   onChange: (settings: Settings) => void;
   onPlay: () => void;
+  onSignIn: () => void;
   failed: boolean;
 }
 
-export function SetupScreen({ settings, onChange, onPlay, failed }: Props) {
+export function SetupScreen({ settings, user, strengths, onChange, onPlay, onSignIn, failed }: Props) {
   const set = (changes: Partial<Settings>) => onChange({ ...settings, ...changes });
   const { opponent } = settings;
+  const practice = user.status === "in" ? settings.practice : "chosen";
+  const emptyRecap = practice === "recap" && user.status === "in" && !user.recap.length;
 
   return (
     <main className="setup">
       <header>
-        <h1>Chess openings practice</h1>
-        <p>Find the right move each time. A wrong move costs a life, then you try again.</p>
+        <div>
+          <h1>Chess openings practice</h1>
+          <p>Find the right move each time. A wrong move costs a life, then you try again.</p>
+        </div>
+        <AccountMenu state={user} onSignIn={onSignIn} />
       </header>
 
       <div className="options">
-        <Choice
-          label="You play"
-          value={settings.side}
-          onChange={(side) => set({ side })}
-          options={[
-            ["white", "White"],
-            ["black", "Black"],
-            ["random", "Either"],
-          ]}
-        />
+        {practice !== "recap" && (
+          <Choice
+            label="You play"
+            value={settings.side}
+            onChange={(side) => set({ side })}
+            options={[
+              ["white", "White"],
+              ["black", "Black"],
+              ["random", "Either"],
+            ]}
+          />
+        )}
         <Stepper label="Lives" limits={LIMITS.lives} value={settings.lives} onChange={(lives) => set({ lives })} />
         <Choice
           label="Opponent plays"
@@ -86,14 +101,46 @@ export function SetupScreen({ settings, onChange, onPlay, failed }: Props) {
           }
         />
         <div className="play">
-          <button className="primary" onClick={onPlay}>
+          <button className="primary" onClick={onPlay} disabled={emptyRecap}>
             Play
           </button>
           {failed && <p className="problem">The game data didn’t load. Reload the page to try again.</p>}
         </div>
       </div>
 
-      <OpeningPicker chosen={settings.openings} onChange={(openings) => set({ openings })} />
+      <section className="picker">
+        <h2>Openings to practise</h2>
+        {user.status === "in" ? (
+          <Choice
+            label="Practise"
+            hideLabel
+            value={practice}
+            onChange={(practice) => set({ practice })}
+            options={[
+              ["chosen", "My choice"],
+              ["weakest", "Weakest"],
+              ["strongest", "Strongest"],
+              ["recap", `Recap (${user.recap.length})`],
+            ]}
+          />
+        ) : (
+          user.status === "out" && (
+            <p>
+              <button className="link" onClick={onSignIn}>
+                Sign in
+              </button>{" "}
+              to keep your scores, see your strongest and weakest openings, and save games to recap.
+            </p>
+          )
+        )}
+        {practice === "recap" && user.status === "in" ? (
+          <RecapList recap={user.recap} />
+        ) : (practice === "weakest" || practice === "strongest") && strengths ? (
+          <Extremes which={practice} side={settings.side} strengths={strengths} />
+        ) : (
+          <OpeningPicker chosen={settings.openings} strengths={strengths} onChange={(openings) => set({ openings })} />
+        )}
+      </section>
     </main>
   );
 }
@@ -104,13 +151,15 @@ interface ChoiceProps<T> {
   options: [T, string][];
   onChange: (value: T) => void;
   hint?: ReactNode;
+  /** When a heading already says it. */
+  hideLabel?: boolean;
 }
 
-function Choice<T extends string | number>({ label, value, options, onChange, hint }: ChoiceProps<T>) {
+function Choice<T extends string | number>({ label, value, options, onChange, hint, hideLabel }: ChoiceProps<T>) {
   const name = useId();
   return (
     <fieldset className="choice">
-      <legend>{label}</legend>
+      <legend className={hideLabel ? "unseen" : undefined}>{label}</legend>
       <div className="segments">
         {options.map(([option, text]) => (
           <label key={option}>

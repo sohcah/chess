@@ -10,6 +10,8 @@ export interface Settings {
   generous: boolean;
   /** Openings to practise; one is drawn for each game. Empty means anything goes. */
   openings: string[];
+  /** Where games come from. All but "chosen" need an account. */
+  practice: "chosen" | "weakest" | "strongest" | "recap";
   visuals: "classic" | "spectacular";
   /** Music and effects, in spectacular mode only. */
   sound: boolean;
@@ -25,6 +27,7 @@ export const defaults: Settings = {
   commonCount: 5,
   generous: true,
   openings: [],
+  practice: "chosen",
   visuals: "classic",
   sound: true,
 };

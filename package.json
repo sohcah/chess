@@ -6,12 +6,15 @@
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@lichess-org/chessground": "^10.5.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
     "chess.js": "^1.4.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261229.1",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
@@ -25,11 +28,13 @@
     "wrangler": "^4.177.0"
   },
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
+    "dev": "yarn db:local && vite",
+    "build": "tsc && tsc -p tsconfig.worker.json && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "data:openings": "node scripts/build-openings.mjs",
-    "deploy": "yarn build && yarn test && wrangler deploy"
+    "deploy": "yarn build && yarn test && wrangler d1 migrations apply DB --remote && wrangler deploy",
+    "db:local": "wrangler d1 migrations apply DB --local",
+    "recovery-code": "node scripts/recovery-code.mjs"
   }
 }

@@ -1,19 +1,30 @@
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { account, type AccountState } from "./account";
+import { useAttempt } from "./AccountMenu";
+import { summaryOf, type Round } from "./App";
 import { Board } from "./Board";
 import { EvaluationBar } from "./EvaluationBar";
-import type { Game, GameState } from "./game";
+import type { GameState } from "./game";
+import { PAWN } from "./Marks";
 import type { Settings } from "./settings";
 import { SpectacleOrClassic } from "./SpectacleOrClassic";
 
 interface Props {
-  game: Game;
+  round: Round;
   settings: Settings;
+  user: AccountState;
+  /** Games to come in this run through the recap list, if that is being played. */
+  recapLeft: number | null;
   onChange: (settings: Settings) => void;
+  onNext: () => void;
   onAgain: () => void;
   onLeave: () => void;
+  onSignIn: () => void;
 }
 
-export function GameScreen({ game, settings, onChange, onAgain, onLeave }: Props) {
+export function GameScreen(props: Props) {
+  const { round, settings, user, recapLeft, onChange, onNext, onAgain, onLeave, onSignIn } = props;
+  const { game } = round;
   const state = useSyncExternalStore(game.subscribe, game.getState);
   const opening = state.reached.at(-1);
   const actions = useRef<HTMLDivElement>(null);
@@ -57,7 +68,7 @@ export function GameScreen({ game, settings, onChange, onAgain, onLeave }: Props
         <div className="tally">
           <Lives left={state.lives} lost={state.mistakes.length} />
           <p className="score">
-            <strong>{state.score}</strong> right
+            <strong>{state.score}</strong> right{round.lastScore !== null && <span className="last-time">, {round.lastScore} last time</span>}
           </p>
         </div>
 
@@ -80,9 +91,12 @@ export function GameScreen({ game, settings, onChange, onAgain, onLeave }: Props
 
         <div className="actions" ref={actions}>
           {over ? (
-            <button className="primary" onClick={onAgain}>
-              Play again
-            </button>
+            <>
+              <button className="primary" onClick={onNext}>
+                {recapLeft === null ? "Next game" : recapLeft ? `Next recap (${recapLeft} left)` : "Recap again"}
+              </button>
+              <button onClick={onAgain}>Same again</button>
+            </>
           ) : state.phase === "error" ? (
             <button className="primary" onClick={game.resume}>
               Try again
@@ -90,7 +104,13 @@ export function GameScreen({ game, settings, onChange, onAgain, onLeave }: Props
           ) : (
             state.canReveal && <button onClick={game.reveal}>Show me the move</button>
           )}
-          <button onClick={onLeave}>{state.phase === "over" ? "Change settings" : "End game"}</button>
+          {over && <Recap round={round} user={user} onSignIn={onSignIn} />}
+          {over ? (
+            <button onClick={onLeave}>Change settings</button>
+          ) : (
+            // Nothing to look back on if no move has been tried.
+            <button onClick={state.score || state.mistakes.length ? game.end : onLeave}>End game</button>
+          )}
         </div>
 
         {spectacular && (
@@ -114,10 +134,27 @@ function Lives({ left, lost }: { left: number; lost: number }) {
     <div className="lives" role="img" aria-label={`${left} of ${left + lost} lives left`}>
       {Array.from({ length: left + lost }, (_, i) => (
         <svg key={i} viewBox="0 0 24 24" className={i < left ? "life" : "life spent"} aria-hidden="true">
-          <path d="M12 2.500a4 4 0 0 0-2.700 6.900L7.200 11v1.500h2.700c-.2 2.900-1.300 4.800-3.700 6.500V21.500h11.600V19c-2.400-1.700-3.500-3.600-3.700-6.500h2.700V11l-2.100-1.600A4 4 0 0 0 12 2.500z" />
+          <path d={PAWN} />
         </svg>
       ))}
     </div>
+  );
+}
+
+/** Puts the game on the recap list, or takes it off. */
+function Recap({ round, user, onSignIn }: { round: Round; user: AccountState; onSignIn: () => void }) {
+  const { busy, problem, attempt } = useAttempt();
+  if (user.status !== "in") return user.status === "out" && <button onClick={onSignIn}>Sign in to save this game</button>;
+  const id = round.recapId ?? round.id;
+  const listed = user.recap.some((g) => g.id === id);
+  const { completed, finished, ...entry } = summaryOf(round.game, id);
+  return (
+    <>
+      <button disabled={busy} onClick={() => attempt(() => (listed ? account.removeFromRecap(id) : account.addToRecap(entry)))}>
+        {listed ? "Remove from recap" : "Add to recap"}
+      </button>
+      {problem && <p className="problem">{problem}</p>}
+    </>
   );
 }
 

@@ -1,5 +1,7 @@
 import { useMemo, useState } from "react";
+import { Marks } from "./Marks";
 import { allNames, covers, families, variationsOf, type Choice } from "./openings";
+import { STRONG, type Strengths } from "./strength";
 
 const POPULAR = [
   "Italian Game",
@@ -39,10 +41,11 @@ const searchable = allNames.map((choice) => ({ choice, text: plain(choice.name) 
 
 interface Props {
   chosen: string[];
+  strengths: Strengths | null;
   onChange: (chosen: string[]) => void;
 }
 
-export function OpeningPicker({ chosen, onChange }: Props) {
+export function OpeningPicker({ chosen, strengths, onChange }: Props) {
   const [query, setQuery] = useState("");
   const words = plain(query).split(/\s+/).filter(Boolean);
   const results = useMemo(
@@ -61,12 +64,11 @@ export function OpeningPicker({ chosen, onChange }: Props) {
         : // Choosing a whole opening replaces any of its variations.
           [...chosen.filter((c) => !covers(name, c)), name],
     );
-  const row = (choice: Choice) => <Row key={choice.name} choice={choice} chosen={chosen} onToggle={toggle} />;
-  const group = (choice: Choice) => <Family key={choice.name} choice={choice} chosen={chosen} onToggle={toggle} />;
+  const row = (choice: Choice) => <Row key={choice.name} choice={choice} chosen={chosen} strengths={strengths} onToggle={toggle} />;
+  const group = (choice: Choice) => <Family key={choice.name} choice={choice} chosen={chosen} strengths={strengths} onToggle={toggle} />;
 
   return (
-    <section className="picker">
-      <h2>Openings to practise</h2>
+    <>
       {chosen.length ? (
         <>
           <p>
@@ -103,6 +105,13 @@ export function OpeningPicker({ chosen, onChange }: Props) {
         onChange={(e) => setQuery(e.target.value)}
       />
 
+      {strengths && (
+        <p className="hint">
+          The two pawns show how many you get right as White and as Black, averaged over your last three games. {STRONG} or more is
+          green.
+        </p>
+      )}
+
       {words.length ? (
         <>
           <div className="rows">{results.slice(0, MAX_RESULTS).map(row)}</div>
@@ -121,17 +130,18 @@ export function OpeningPicker({ chosen, onChange }: Props) {
           <div className="rows">{others.map(group)}</div>
         </>
       )}
-    </section>
+    </>
   );
 }
 
 interface RowProps {
   choice: Choice;
   chosen: string[];
+  strengths: Strengths | null;
   onToggle: (name: string) => void;
 }
 
-function Row({ choice: { name, pgn }, chosen, onToggle }: RowProps) {
+function Row({ choice: { name, pgn }, chosen, strengths, onToggle }: RowProps) {
   const included = chosen.some((c) => c !== name && covers(c, name));
   return (
     <label className="row">
@@ -143,6 +153,7 @@ function Row({ choice: { name, pgn }, chosen, onToggle }: RowProps) {
       />
       <span className="row-name">{name}</span>
       <span className="row-moves">{pgn}</span>
+      {strengths && <Marks name={name} strengths={strengths} />}
     </label>
   );
 }
@@ -157,7 +168,7 @@ function Family(props: RowProps) {
         <Row {...props} />
         {variations.length > 0 && (
           <button aria-expanded={open} aria-label={`Variations of ${name}`} onClick={() => setOpen(!open)}>
-            {variations.length} {variations.length === 1 ? "variation" : "variations"}
+            {variations.length} <span className="word">{variations.length === 1 ? "variation" : "variations"}</span>
             <svg viewBox="0 0 12 12" aria-hidden="true">
               <path d="M2.500 4.500 6 8l3.500-3.500" fill="none" stroke="currentColor" strokeWidth="1.600" />
             </svg>
