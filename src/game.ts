@@ -1,0 +1,311 @@
+import { Chess, type Move } from "chess.js";
+import type { Analyse, Line } from "./engine";
+import { epdOf, openingAt, routeTo, type Route } from "./openings";
+import type { CommonMoves } from "./popularity";
+import type { Settings } from "./settings";
+
+export interface Feedback {
+  tone: "good" | "bad";
+  title: string;
+  detail?: string;
+}
+
+export interface Mistake {
+  /** Such as "3. Bc4" or "3... Bc5". */
+  move: string;
+  answer: string;
+}
+
+export interface GameState {
+  side: "white" | "black";
+  fen: string;
+  lastMove: string | null;
+  phase: "opponent" | "you" | "checking" | "over" | "error";
+  lives: number;
+  score: number;
+  history: string[];
+  /** Every named opening reached so far, with the number of half-moves it took. */
+  reached: { name: string; eco: string; ply: number }[];
+  target: { name: string; complete: boolean } | null;
+  feedback: Feedback | null;
+  mistakes: Mistake[];
+  /** The move just taken back. */
+  wrongMove: string | null;
+  /** The right move, once it has been revealed. */
+  answer: string | null;
+  canReveal: boolean;
+  result: string | null;
+}
+
+interface Deps {
+  analyse: Analyse;
+  commonMoves: CommonMoves;
+  random?: () => number;
+  /** Pause before the opponent replies, so the move can be followed. */
+  pauseMs?: number;
+}
+
+/** The opponent never picks a "best" move that is this much worse than the top one. */
+const BLUNDER = 150;
+/** Centipawns. Scores this near each other swap places between searches, so they count as level. */
+const LEVEL = 10;
+/** Centipawns behind the best move that is still "really close". */
+const CLOSE = 30;
+
+export class Game {
+  state: GameState;
+  private chess = new Chess();
+  private route: Route | null = null;
+  private listeners = new Set<() => void>();
+  private disposed = false;
+  private retry: (() => Promise<void>) | null = null;
+  private random: () => number;
+  private lineCount: number;
+
+  constructor(
+    private settings: Settings,
+    private deps: Deps,
+  ) {
+    this.random = deps.random ?? Math.random;
+    this.lineCount = Math.max(3, settings.bestCount);
+    const side = settings.side === "random" ? (this.random() < 0.5 ? "white" : "black") : settings.side;
+    if (settings.openings.length) this.route = routeTo(this.pick(settings.openings));
+    this.state = {
+      side,
+      fen: this.chess.fen(),
+      lastMove: null,
+      phase: side === "white" ? "you" : "opponent",
+      lives: settings.lives,
+      score: 0,
+      history: [],
+      reached: [],
+      target: this.route && { name: this.route.name, complete: false },
+      feedback: null,
+      mistakes: [],
+      wrongMove: null,
+      answer: null,
+      canReveal: false,
+      result: null,
+    };
+  }
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+  getState = () => this.state;
+
+  start = () => this.guard(() => this.nextTurn());
+  dispose = () => void (this.disposed = true);
+
+  /** Try again after the engine failed. */
+  resume = async () => {
+    const { retry } = this;
+    if (this.state.phase === "error" && retry) await this.guard(retry);
+  };
+
+  /** Plays the user's move. A wrong one costs a life and is taken back. */
+  play = async (uci: string) => {
+    if (this.state.phase !== "you") return;
+    const before = this.chess.fen();
+    const move = this.chess.move(toMove(uci));
+    const after = this.chess.fen();
+    this.chess.undo();
+    this.update({ phase: "checking", fen: after, lastMove: move.lan, feedback: null, wrongMove: null });
+
+    await this.guard(async () => {
+      this.update({ phase: "checking", fen: after, lastMove: move.lan });
+      const verdict = await this.judge(before, after, move);
+      if (this.disposed) return;
+      if (verdict.right) {
+        // A move that had to be shown doesn't score.
+        this.update({ score: this.state.score + (this.state.answer ? 0 : 1), feedback: verdict.feedback });
+        this.commit(uci);
+        // Guarded on its own, so retrying a failed reply can't replay this move.
+        await this.guard(() => this.nextTurn());
+      } else {
+        this.lose(move, verdict.feedback, verdict.answer);
+      }
+    });
+  };
+
+  /** Shows the right move for the current position. */
+  reveal = () => {
+    if (this.state.canReveal) this.update({ answer: this.pendingAnswer, canReveal: false, wrongMove: null });
+  };
+  private pendingAnswer: string | null = null;
+
+  private async judge(before: string, after: string, move: Move) {
+    const onCourse = this.route?.moves.get(epdOf(before));
+    if (this.route && onCourse && !this.state.target?.complete) {
+      const answer = this.commonest(before, [...onCourse]);
+      if (onCourse.has(move.lan)) {
+        return { right: true, answer, feedback: { tone: "good", title: `${move.san} is right` } as Feedback };
+      }
+      return {
+        right: false,
+        answer,
+        feedback: {
+          tone: "bad",
+          title: `Not ${move.san}`,
+          detail: `That isn’t on the way to your opening, ${this.route.name}.`,
+        } as Feedback,
+      };
+    }
+
+    const lines = await this.deps.analyse(before, this.lineCount);
+    const best = lines[0];
+    if (!best) throw new Error("Stockfish returned no moves");
+    const loss = Math.max(0, best.score - (await this.scoreOf(move, after, lines)));
+    const verdict = (right: boolean, title: string, detail?: string) => ({
+      right,
+      answer: best.uci,
+      feedback: { tone: right ? "good" : "bad", title, detail } as Feedback,
+    });
+    if (move.lan === best.uci) return verdict(true, `${move.san} is the best move`);
+    if (loss <= LEVEL) return verdict(true, `${move.san} is right`, `It’s level with ${sanOf(before, best.uci)}.`);
+    if (loss > CLOSE) return verdict(false, `Not ${move.san}`, describeLoss(best.score, loss));
+    return this.settings.generous
+      ? verdict(true, "Really close!", `${move.san} is a very close second to ${sanOf(before, best.uci)}.`)
+      : verdict(false, `Not ${move.san}, but really close`, "It’s a very close second to the best move.");
+  }
+
+  private async scoreOf(move: Move, after: string, lines: Line[]) {
+    const listed = lines.find((l) => l.uci === move.lan);
+    if (listed) return listed.score;
+    const position = new Chess(after);
+    if (position.isCheckmate()) return Infinity;
+    if (position.isDraw()) return 0;
+    const replies = await this.deps.analyse(after, this.lineCount);
+    return -(replies[0]?.score ?? 0);
+  }
+
+  private lose(move: Move, feedback: Feedback, answer: string) {
+    const lives = this.state.lives - 1;
+    const number = `${this.chess.moveNumber()}.${move.color === "b" ? ".." : ""}`;
+    this.pendingAnswer = answer;
+    this.update({
+      lives,
+      feedback,
+      fen: this.chess.fen(),
+      lastMove: this.lastMove(),
+      wrongMove: move.lan,
+      mistakes: [...this.state.mistakes, { move: `${number} ${move.san}`, answer: sanOf(this.chess.fen(), answer) }],
+      canReveal: lives > 0 && !this.state.answer,
+      phase: "you",
+    });
+    if (lives <= 0) {
+      this.update({ phase: "over", result: "Out of lives", answer });
+    }
+  }
+
+  /** Hands over to whoever moves next, or ends the game. */
+  private async nextTurn() {
+    if (this.chess.isGameOver()) {
+      const yourTurn = this.chess.turn() === this.state.side[0];
+      const result = !this.chess.isCheckmate() ? "Draw" : yourTurn ? "Checkmate: you lost" : "Checkmate: you won";
+      this.update({ phase: "over", result });
+      return;
+    }
+    if (this.chess.turn() !== this.state.side[0]) {
+      this.update({ phase: "opponent" });
+      const pause = new Promise((resolve) => setTimeout(resolve, this.deps.pauseMs ?? 0));
+      const [uci] = await Promise.all([this.chooseReply(), pause]);
+      if (this.disposed) return;
+      this.commit(uci);
+      await this.nextTurn();
+      return;
+    }
+    this.pendingAnswer = null;
+    this.update({ phase: "you", canReveal: false });
+    // Think ahead while the user does, so checking their move is quick.
+    if (!this.route || this.state.target?.complete) {
+      this.deps.analyse(this.chess.fen(), this.lineCount).catch(() => {});
+    }
+  }
+
+  private async chooseReply(): Promise<string> {
+    const fen = this.chess.fen();
+    const common = this.deps.commonMoves(fen);
+    const onCourse = this.route?.moves.get(epdOf(fen));
+    if (onCourse && !this.state.target?.complete) {
+      const known = common.filter((m) => onCourse.has(m.uci));
+      return known.length ? this.pickWeighted(known) : this.pick([...onCourse]);
+    }
+
+    const { opponent, bestCount, commonCount } = this.settings;
+    const useCommon = opponent === "common" || (opponent === "mixed" && this.random() < 0.5);
+    if (useCommon && common.length) return this.pickWeighted(common.slice(0, commonCount));
+
+    // Also the fallback once a position is too rare to have common moves.
+    const lines = await this.deps.analyse(fen, this.lineCount);
+    const best = lines[0];
+    if (!best) throw new Error("Stockfish returned no moves");
+    return this.pick(lines.slice(0, bestCount).filter((l) => best.score - l.score <= BLUNDER)).uci;
+  }
+
+  private commit(uci: string) {
+    const move = this.chess.move(toMove(uci));
+    const fen = this.chess.fen();
+    const history = [...this.state.history, move.san];
+    const named = openingAt(fen);
+    const isNew = named && named.name !== this.state.reached.at(-1)?.name;
+    const { target } = this.state;
+    this.update({
+      fen,
+      history,
+      lastMove: move.lan,
+      wrongMove: null,
+      answer: null,
+      canReveal: false,
+      reached: isNew
+        ? [...this.state.reached, { name: named.name, eco: named.eco, ply: history.length }]
+        : this.state.reached,
+      target: target && { ...target, complete: target.complete || !!this.route?.goals.has(epdOf(fen)) },
+    });
+  }
+
+  private commonest(fen: string, moves: string[]) {
+    return this.deps.commonMoves(fen).find((m) => moves.includes(m.uci))?.uci ?? moves[0]!;
+  }
+
+  private pick<T>(items: T[]): T {
+    return items[Math.floor(this.random() * items.length)]!;
+  }
+
+  private pickWeighted(moves: { uci: string; games: number }[]) {
+    let roll = this.random() * moves.reduce((sum, m) => sum + m.games, 0);
+    for (const move of moves) if ((roll -= move.games) < 0) return move.uci;
+    return moves[0]!.uci;
+  }
+
+  private lastMove() {
+    return this.chess.history({ verbose: true }).at(-1)?.lan ?? null;
+  }
+
+  private async guard(step: () => Promise<void>) {
+    try {
+      await step();
+    } catch (error) {
+      console.error(error);
+      this.retry = step;
+      this.update({ phase: "error" });
+    }
+  }
+
+  private update(changes: Partial<GameState>) {
+    if (this.disposed) return;
+    this.state = { ...this.state, ...changes };
+    for (const listener of this.listeners) listener();
+  }
+}
+
+const toMove = (uci: string) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+
+const sanOf = (fen: string, uci: string) => new Chess(fen).move(toMove(uci)).san;
+
+function describeLoss(best: number, loss: number) {
+  if (loss > 5000) return best > 5000 ? "There’s a forced checkmate you’d be missing." : "That allows a forced checkmate.";
+  const pawns = loss / 100;
+  return `Stockfish says that’s ${pawns.toFixed(1)} ${pawns.toFixed(1) === "1.0" ? "pawn" : "pawns"} worse than the best move.`;
+}
